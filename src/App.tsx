@@ -26,6 +26,7 @@ import {
   getDefaultDemoProjects,
   loadProjects,
   parseImportedProjectJson,
+  processGameIconFile,
   saveProjects,
 } from './utils/projectStorage';
 import { INITIAL_SCRIPTS } from './utils/scriptRuntime';
@@ -36,7 +37,7 @@ import {
   type ProjectIconId,
 } from './types/engine';
 
-type ActiveTab = 'editor' | 'source' | 'architecture' | 'build';
+type ActiveTab = 'editor' | 'build' | 'source' | 'architecture';
 
 export default function App() {
   const [projects, setProjects] = useState<KodaProject[]>(() => loadProjects());
@@ -83,7 +84,8 @@ export default function App() {
     name: string,
     mode: '3D' | '2D',
     iconId: ProjectIconId,
-    iconColor: string
+    iconColor: string,
+    customIconUrl?: string
   ) => {
     const created: KodaProject = {
       id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -91,11 +93,13 @@ export default function App() {
       mode,
       iconId,
       iconColor,
+      customIconUrl,
       updatedAt: new Date().toLocaleDateString('pt-BR'),
       inputSettings: { ...DEFAULT_INPUT_SETTINGS },
       entities: createStarterEntities(mode),
       scripts: JSON.parse(JSON.stringify(INITIAL_SCRIPTS)),
       transitions: JSON.parse(JSON.stringify(DEFAULT_ANIMATOR_TRANSITIONS)),
+      gameUI: [],
     };
     setProjects((prev) => [created, ...prev]);
     setImportError(null);
@@ -130,19 +134,18 @@ export default function App() {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   };
 
-  const handleUploadCustomProjectIcon = (file: File) => {
+  const handleUploadCustomProjectIcon = async (file: File) => {
     if (!activeProject) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
-      if (!dataUrl) return;
+    try {
+      const dataUrl = await processGameIconFile(file);
       handleUpdateProject({
         ...activeProject,
         customIconUrl: dataUrl,
         updatedAt: new Date().toLocaleDateString('pt-BR'),
       });
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Falha ao carregar imagem de ícone.');
+    }
   };
 
   const handleDownloadCpp = async () => {
@@ -164,6 +167,7 @@ export default function App() {
         onOpenProject={handleOpenProject}
         onCreateProject={handleCreateProject}
         onImportProjectFile={handleImportProjectFile}
+        onUpdateProject={handleUpdateProject}
         onDeleteProject={handleDeleteProject}
         onRestoreDemos={() => setProjects(getDefaultDemoProjects())}
         importError={importError}
@@ -172,11 +176,11 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0B0D11] text-[#E6E9EF]">
+    <div className="min-h-screen flex flex-col bg-[#090B0F] text-[#E6E9EF]">
       <input
         ref={iconFileRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.ico,.bmp,.svg,.avif"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -185,49 +189,53 @@ export default function App() {
         }}
       />
 
-      {/* Barra superior minimalista (48px + 1px borda = 49px) */}
-      <header className="h-12 flex items-center justify-between gap-4 px-4 bg-[#11141B] border-b border-white/[0.08] shrink-0">
-        {/* Esquerda: Voltar para Pastas + Ícone/Nome do Projeto */}
-        <div className="flex items-center gap-2 min-w-0 relative" ref={pickerRef}>
+      {/* Barra Superior Profissional (3 zonas) */}
+      <header className="h-12 flex items-center justify-between gap-6 px-4 bg-[#11141B] border-b border-white/[0.08] shrink-0">
+        {/* Zona 1: Navegação de retorno + Pasta do Projeto */}
+        <div className="flex items-center gap-2.5 min-w-0 relative" ref={pickerRef}>
           <button
             onClick={() => {
               setShowIconPicker(false);
               setActiveProjectId(null);
             }}
-            title="Voltar para lista de projetos"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            title="Voltar para Projetos"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#161A23] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Projetos</span>
           </button>
 
+          <span className="text-slate-600 select-none" aria-hidden="true">/</span>
+
           <button
             onClick={() => setShowIconPicker((v) => !v)}
-            title="Escolher ícone e nome do projeto"
-            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md hover:bg-white/[0.06] border border-transparent hover:border-white/10 transition-colors min-w-0"
+            title="Personalizar pasta e ícone do projeto"
+            className="inline-flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/[0.05] border border-transparent hover:border-white/[0.08] transition-colors min-w-0"
           >
             <span
-              className="w-6 h-6 rounded flex items-center justify-center bg-[#0B0D11] border shrink-0"
+              className="w-6 h-6 rounded flex items-center justify-center bg-[#090B0F] border shrink-0"
               style={{ borderColor: `${activeProject.iconColor}55` }}
             >
               <ProjectIconGlyph
                 iconId={activeProject.iconId}
                 color={activeProject.iconColor}
                 customIconUrl={activeProject.customIconUrl}
-                sizeClass="w-4 h-4"
+                sizeClass="w-3.5 h-3.5"
               />
             </span>
             <span className="font-display text-xs font-semibold text-white truncate max-w-[160px]">
               {activeProject.name}
             </span>
+            <span className="font-mono text-[11px] text-slate-400 shrink-0 hidden md:inline">
+              {activeProject.mode}
+            </span>
             <Pencil className="w-3 h-3 text-slate-500 shrink-0" />
           </button>
 
-          {/* Popover para escolher ícone da pasta dentro do projeto */}
           {showIconPicker && (
-            <div className="absolute left-0 top-11 z-50 w-72 rounded-lg bg-[#141821] border border-white/15 shadow-2xl p-3.5 space-y-3">
+            <div className="absolute left-0 top-11 z-50 w-72 rounded-lg bg-[#161A23] border border-white/15 shadow-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">Pasta do Projeto</span>
+                <span className="font-display text-xs font-semibold text-white">Pasta do Projeto</span>
                 <button
                   onClick={() => setShowIconPicker(false)}
                   className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10"
@@ -237,7 +245,7 @@ export default function App() {
               </div>
 
               <label className="flex flex-col gap-1 text-[11px] text-slate-400">
-                Nome
+                Nome do Projeto
                 <input
                   value={activeProject.name}
                   onChange={(e) =>
@@ -247,12 +255,12 @@ export default function App() {
                       updatedAt: new Date().toLocaleDateString('pt-BR'),
                     })
                   }
-                  className="bg-[#0B0D11] border border-white/10 rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500"
+                  className="bg-[#090B0F] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500"
                 />
               </label>
 
               <div className="space-y-1.5">
-                <span className="text-[11px] text-slate-400">Escolher Ícone</span>
+                <span className="text-[11px] text-slate-400">Ícone da Pasta</span>
                 <div className="grid grid-cols-4 gap-1.5">
                   {PROJECT_ICON_OPTIONS.map((opt) => {
                     const active = !activeProject.customIconUrl && activeProject.iconId === opt.id;
@@ -270,10 +278,10 @@ export default function App() {
                           })
                         }
                         title={opt.label}
-                        className={`flex flex-col items-center gap-1 p-1.5 rounded border text-[10px] transition-colors ${
+                        className={`flex flex-col items-center gap-1 p-1.5 rounded-md border text-[10px] transition-colors ${
                           active
                             ? 'bg-blue-600/20 border-blue-500 text-white'
-                            : 'bg-[#0B0D11] border-white/10 text-slate-400 hover:text-white'
+                            : 'bg-[#090B0F] border-white/10 text-slate-400 hover:text-white'
                         }`}
                       >
                         <ProjectIconGlyph
@@ -288,11 +296,11 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="pt-1 border-t border-white/[0.08] flex items-center justify-between gap-2">
+              <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => iconFileRef.current?.click()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11px] text-slate-200"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11px] text-slate-200 whitespace-nowrap"
                 >
                   <ImagePlus className="w-3.5 h-3.5" /> Enviar Imagem
                 </button>
@@ -306,7 +314,7 @@ export default function App() {
                         updatedAt: new Date().toLocaleDateString('pt-BR'),
                       })
                     }
-                    className="px-2.5 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-400 hover:text-white"
+                    className="px-3 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-400 hover:text-white whitespace-nowrap"
                   >
                     Padrão
                   </button>
@@ -316,14 +324,14 @@ export default function App() {
           )}
         </div>
 
-        {/* Centro: Navegação minimalista com ícones */}
-        <nav className="flex items-center gap-1 bg-[#0B0D11] border border-white/[0.08] rounded-md p-0.5 overflow-x-auto">
+        {/* Zona 2: Navegação Principal do Estúdio */}
+        <nav className="flex items-center gap-1 bg-[#090B0F] border border-white/[0.08] rounded-md p-0.5 overflow-x-auto">
           {(
             [
               { id: 'editor', label: 'Editor', icon: Box },
-              { id: 'source', label: 'C++17', icon: FileCode2 },
+              { id: 'build', label: 'Compilar & Exportar', icon: Package },
+              { id: 'source', label: 'Código Nativo', icon: FileCode2 },
               { id: 'architecture', label: 'Arquitetura', icon: Layers },
-              { id: 'build', label: 'Exportar', icon: Package },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -341,15 +349,15 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Direita: Download .CPP */}
+        {/* Zona 3: Ação Primária */}
         <div className="shrink-0">
           <button
             onClick={handleDownloadCpp}
             title="Baixar código-fonte C++17 (koda_game_dev.cpp)"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Baixar .CPP</span>
+            <span className="hidden sm:inline">Baixar Engine</span>
           </button>
         </div>
       </header>
@@ -358,9 +366,9 @@ export default function App() {
         {activeTab === 'editor' && (
           <EditorWorkspace project={activeProject} onUpdateProject={handleUpdateProject} />
         )}
+        {activeTab === 'build' && <BuildExportView project={activeProject} onUpdateProject={handleUpdateProject} />}
         {activeTab === 'source' && <CppSourceViewer />}
         {activeTab === 'architecture' && <ArchitectureView />}
-        {activeTab === 'build' && <BuildExportView />}
       </main>
     </div>
   );

@@ -265,9 +265,9 @@ export const AnimatorStateGraph: React.FC<AnimatorStateGraphProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#0E1117] overflow-hidden">
+    <div className="w-full h-full flex flex-col bg-[#090B0F] overflow-hidden">
       {/* Barra superior do Animator */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 bg-[#12151C] border-b border-white/10 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 bg-[#161A23] border-b border-white/[0.08] text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-display font-semibold text-white">
             {entity.name} · Estado:{' '}
@@ -921,21 +921,77 @@ export const AnimationTimelinePanel: React.FC<AnimationTimelinePanelProps> = ({
     const stamp = Date.now();
     if (entity.kind === 'Rig3D' || entity.kind === 'Rig2D') {
       for (const bone of BUILTIN_RIG_BONES) {
-        const ov = entity.boneOverrides[bone]?.rotation ?? entity.rigPose[bone as keyof typeof entity.rigPose];
-        if (!ov) continue;
+        const ovObj = entity.boneOverrides[bone];
+        const rot = ovObj?.rotation ?? entity.rigPose[bone as keyof typeof entity.rigPose];
+        const pos = ovObj?.position;
+        const scl = ovObj?.scale;
+        if (rot) {
+          (['x', 'y', 'z'] as const).forEach((ax, i) => {
+            additions.push({
+              id: `pose_${bone}_r_${ax}_${stamp}_${i}`,
+              time: t,
+              targetName: bone,
+              property: 'rotation',
+              axis: ax,
+              value: Number(rot[ax].toFixed(1)),
+              interpolation: 'smooth',
+            });
+          });
+        }
+        if (pos && (bone === 'hips' || Math.abs(pos.x) > 0.001 || Math.abs(pos.y) > 0.001 || Math.abs(pos.z) > 0.001)) {
+          (['x', 'y', 'z'] as const).forEach((ax, i) => {
+            additions.push({
+              id: `pose_${bone}_p_${ax}_${stamp}_${i}`,
+              time: t,
+              targetName: bone,
+              property: 'position',
+              axis: ax,
+              value: Number(pos[ax].toFixed(3)),
+              interpolation: 'smooth',
+            });
+          });
+        }
+        if (scl && (Math.abs(scl.x - 1) > 0.01 || Math.abs(scl.y - 1) > 0.01 || Math.abs(scl.z - 1) > 0.01)) {
+          (['x', 'y', 'z'] as const).forEach((ax, i) => {
+            additions.push({
+              id: `pose_${bone}_s_${ax}_${stamp}_${i}`,
+              time: t,
+              targetName: bone,
+              property: 'scale',
+              axis: ax,
+              value: Number(scl[ax].toFixed(2)),
+              interpolation: 'smooth',
+            });
+          });
+        }
+      }
+    } else {
+      for (const bone of entity.boneNames) {
+        const ovObj = entity.boneOverrides[bone];
+        if (!ovObj) continue;
         (['x', 'y', 'z'] as const).forEach((ax, i) => {
           additions.push({
-            id: `pose_${bone}_${ax}_${stamp}_${i}`,
+            id: `pose_${bone}_r_${ax}_${stamp}_${i}`,
             time: t,
             targetName: bone,
             property: 'rotation',
             axis: ax,
-            value: Number(ov[ax].toFixed(1)),
+            value: Number(ovObj.rotation[ax].toFixed(1)),
             interpolation: 'smooth',
           });
+          if (ovObj.position) {
+            additions.push({
+              id: `pose_${bone}_p_${ax}_${stamp}_${i}`,
+              time: t,
+              targetName: bone,
+              property: 'position',
+              axis: ax,
+              value: Number(ovObj.position[ax].toFixed(3)),
+              interpolation: 'smooth',
+            });
+          }
         });
       }
-    } else {
       (['x', 'y', 'z'] as const).forEach((ax, i) => {
         additions.push({
           id: `pose_root_${ax}_${stamp}_${i}`,
@@ -960,6 +1016,23 @@ export const AnimationTimelinePanel: React.FC<AnimationTimelinePanelProps> = ({
           )
       );
       return syncKeyframesToActiveClip(ent, [...kept, ...additions].sort((a, b) => a.time - b.time));
+    });
+  };
+
+  const handleSaveAndRunInPlay = () => {
+    onUpdateEntity((ent) => {
+      const synced = syncKeyframesToActiveClip(ent, ent.animator.keyframes);
+      return {
+        ...synced,
+        playClipOnStart: true,
+        activeBlenderClip: null,
+        animator: {
+          ...synced.animator,
+          enabled: true,
+          useKeyframes: true,
+          clipLoop: synced.animator.clipLoop ?? true,
+        },
+      };
     });
   };
 
@@ -1324,14 +1397,25 @@ export const AnimationTimelinePanel: React.FC<AnimationTimelinePanelProps> = ({
           </div>
         </div>
 
-        {/* Inserir Keyframe / Capturar Pose */}
+        {/* Inserir Keyframe / Capturar Pose / Rodar no Play */}
         <div className="flex flex-wrap items-center gap-1">
           <button
             onClick={handleCapturePoseAtPlayhead}
-            title="Capturar rotação atual de todos os ossos neste instante"
+            title="Capturar posição, rotação e escala de todos os ossos neste instante"
             className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 whitespace-nowrap"
           >
-            <Crosshair className="w-3 h-3" /> Pose
+            <Crosshair className="w-3 h-3" /> Pose Ossos
+          </button>
+          <button
+            onClick={handleSaveAndRunInPlay}
+            title="Salvar clipe e ativar automaticamente ao pressionar Jogar (Play Mode)"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap font-medium ${
+              entity.playClipOnStart
+                ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200'
+                : 'bg-emerald-600/15 hover:bg-emerald-600/25 border-emerald-500/40 text-emerald-200'
+            }`}
+          >
+            <Play className="w-3 h-3" /> {entity.playClipOnStart ? 'Ativo no Play' : 'Salvar & Rodar no Play'}
           </button>
           <select
             value={propType}

@@ -3131,11 +3131,14 @@ static void DrawBottomDock(ImVec2 pos, ImVec2 size) {
             ImGui::EndTabItem();
         }
 
-        if (ImGui::BeginTabItem("Build & Export (.EXE / WebGPU / Linux / APK)")) {
+        if (ImGui::BeginTabItem("Build & Export (.EXE / Android+iOS KMP / WebGPU / Linux)")) {
             static char s_appName[64]     = "MeuJogoKoda";
             static char s_pkgId[96]       = "com.koda.gamedev.app";
             static char s_studioPath[260] = "C:\\Program Files\\Android\\Android Studio\\bin\\studio64.exe";
+            static char s_androidSdk[260] = "C:\\Users\\Public\\Android\\Sdk";
             static int  s_targetIdx       = 0;
+            static int  s_exeCompilerIdx  = 0; // 0 = Visual Studio 2022 (MSVC), 1 = Compilador Kotlin (kotlinc-native)
+            static int  s_mobileModeIdx   = 0; // 0 = Android + iOS (KMP), 1 = Android (.APK), 2 = iOS (.XCFramework)
             static std::vector<std::string> s_buildOut;
 
 #if defined(_WIN32)
@@ -3180,14 +3183,54 @@ static void DrawBottomDock(ImVec2 pos, ImVec2 size) {
                 return (int)exitCode;
             };
 
-            auto exportAndroidGradleProject = [&]() -> std::string {
-                std::string dir = "build-android/" + std::string(s_appName);
-                fs::create_directories(dir + "/app/src/main/java/com/koda/game");
-                fs::create_directories(dir + "/app/src/main/cpp");
-                fs::create_directories(dir + "/app/src/main/assets");
-                SaveSceneJSON(dir + "/app/src/main/assets/Main.kscene");
+            auto exportKotlinWindowsEntry = [&]() -> std::string {
+                std::string dir = "build-win-kotlin/" + std::string(s_appName);
+                fs::create_directories(dir + "/src");
+                SaveSceneJSON(dir + "/Main.kscene");
+                std::ofstream kt(dir + "/src/KodaWindowsApp.kt");
+                kt << "import kotlinx.cinterop.*\n"
+                   << "fun main() {\n"
+                   << "    println(\"Koda Game Dev (.EXE Kotlin/Native) :: " << s_appName << "\")\n"
+                   << "}\n";
+                return fs::absolute(dir).string();
+            };
 
-                std::ofstream mf(dir + "/app/src/main/AndroidManifest.xml");
+            auto exportMobileKmpProject = [&]() -> std::string {
+                std::string dir = "build-kmp/" + std::string(s_appName);
+                fs::create_directories(dir + "/shared/src/commonMain/kotlin/com/koda/game");
+                fs::create_directories(dir + "/shared/src/androidMain/kotlin/com/koda/game");
+                fs::create_directories(dir + "/shared/src/iosMain/kotlin/com/koda/game");
+                fs::create_directories(dir + "/androidApp/src/main/java/com/koda/game");
+                fs::create_directories(dir + "/androidApp/src/main/cpp");
+                fs::create_directories(dir + "/androidApp/src/main/assets");
+                fs::create_directories(dir + "/iosApp/iosApp");
+                SaveSceneJSON(dir + "/androidApp/src/main/assets/Main.kscene");
+
+                std::ofstream sg(dir + "/settings.gradle.kts");
+                sg << "rootProject.name = \"" << s_appName << "\"\ninclude(\":shared\", \":androidApp\")\n";
+
+                std::ofstream lp(dir + "/local.properties");
+                lp << "sdk.dir=" << s_androidSdk << "\n";
+
+                std::ofstream sbg(dir + "/shared/build.gradle.kts");
+                sbg << "plugins {\n  kotlin(\"multiplatform\") version \"2.0.21\"\n  id(\"com.android.library\")\n}\n"
+                    << "kotlin {\n  androidTarget()\n  iosArm64()\n  iosSimulatorArm64()\n"
+                    << "  listOf(iosArm64(), iosSimulatorArm64()).forEach {\n"
+                    << "    it.binaries.framework { baseName = \"KodaShared\"; isStatic = true }\n  }\n}\n"
+                    << "android { namespace = \"" << s_pkgId << ".shared\"; compileSdk = 35; defaultConfig { minSdk = 24 } }\n";
+
+                std::ofstream cm(dir + "/shared/src/commonMain/kotlin/com/koda/game/KodaGameCore.kt");
+                cm << "package com.koda.game\nexpect fun kodaPlatformName(): String\n"
+                   << "class KodaGameRuntime {\n  fun boot(): String = \"Koda KMP Engine [\" + kodaPlatformName() + \"]\"\n}\n";
+
+                std::ofstream am(dir + "/shared/src/androidMain/kotlin/com/koda/game/Platform.android.kt");
+                am << "package com.koda.game\nactual fun kodaPlatformName(): String = \"Android NDK/Vulkan\"\n";
+
+                std::ofstream im(dir + "/shared/src/iosMain/kotlin/com/koda/game/Platform.ios.kt");
+                im << "package com.koda.game\nimport platform.UIKit.UIViewController\n"
+                   << "actual fun kodaPlatformName(): String = \"iOS Metal/WebGPU\"\n";
+
+                std::ofstream mf(dir + "/androidApp/src/main/AndroidManifest.xml");
                 mf << "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"
                    << "  <application android:label=\"" << s_appName << "\" android:hasCode=\"true\">\n"
                    << "    <activity android:name=\"com.koda.game.MainActivity\" android:exported=\"true\"\n"
@@ -3200,84 +3243,110 @@ static void DrawBottomDock(ImVec2 pos, ImVec2 size) {
                    << "  </application>\n"
                    << "</manifest>\n";
 
-                std::ofstream bg(dir + "/app/build.gradle");
-                bg << "plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }\n"
+                std::ofstream bg(dir + "/androidApp/build.gradle.kts");
+                bg << "plugins { id(\"com.android.application\"); kotlin(\"android\") }\n"
                    << "android {\n"
-                   << "  namespace '" << s_pkgId << "'\n"
-                   << "  compileSdk 34\n"
-                   << "  defaultConfig { applicationId '" << s_pkgId << "'; minSdk 24; targetSdk 34 }\n"
-                   << "  externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }\n"
-                   << "}\n";
+                   << "  namespace = \"" << s_pkgId << "\"\n"
+                   << "  compileSdk = 35\n"
+                   << "  defaultConfig { applicationId = \"" << s_pkgId << "\"; minSdk = 24; targetSdk = 35 }\n"
+                   << "  externalNativeBuild { cmake { path = file(\"src/main/cpp/CMakeLists.txt\") } }\n"
+                   << "}\n"
+                   << "dependencies { implementation(project(\":shared\")) }\n";
 
-                std::ofstream kt(dir + "/app/src/main/java/com/koda/game/MainActivity.kt");
+                std::ofstream kt(dir + "/androidApp/src/main/java/com/koda/game/MainActivity.kt");
                 kt << "package com.koda.game\nimport android.app.NativeActivity\n"
                    << "class MainActivity : NativeActivity() {\n"
                    << "  companion object { init { System.loadLibrary(\"koda_runtime\") } }\n"
                    << "}\n";
-                s_buildOut.push_back("[Android] Projeto Gradle + JNI gerado em: " + dir);
+
+                std::ofstream sw(dir + "/iosApp/iosApp/ContentView.swift");
+                sw << "import SwiftUI\nimport KodaShared\n"
+                   << "struct ContentView: View { var body: some View { Text(KodaGameRuntime().boot()) } }\n";
+
+                s_buildOut.push_back("[KMP] Projeto Multiplataforma Android + iOS gerado em: " + dir);
                 return fs::absolute(dir).string();
             };
 
             ImGui::RadioButton("1. Windows (.exe)", &s_targetIdx, 0); ImGui::SameLine();
-            ImGui::RadioButton("2. Browser (WebGPU)", &s_targetIdx, 1); ImGui::SameLine();
-            ImGui::RadioButton("3. Linux (.AppImage)", &s_targetIdx, 2); ImGui::SameLine();
-            ImGui::RadioButton("4. Android (.apk)", &s_targetIdx, 3);
+            ImGui::RadioButton("2. Android & iOS (KMP)", &s_targetIdx, 1); ImGui::SameLine();
+            ImGui::RadioButton("3. Browser (WebGPU)", &s_targetIdx, 2); ImGui::SameLine();
+            ImGui::RadioButton("4. Linux (.AppImage)", &s_targetIdx, 3);
 
             ImGui::SetNextItemWidth(160.0f); ImGui::InputText("Nome App", s_appName, sizeof(s_appName));
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(200.0f); ImGui::InputText("Package ID", s_pkgId, sizeof(s_pkgId));
+            ImGui::SetNextItemWidth(200.0f); ImGui::InputText("Package / Bundle ID", s_pkgId, sizeof(s_pkgId));
 
             if (s_targetIdx == 0) {
-                if (ImGui::Button("Compilar .EXE Agora (CMake/MSVC)")) {
-                    s_buildOut.clear();
-                    SaveSceneJSON("build-win/Assets/Main.kscene");
-                    int r1 = runCmdPipe("cmake -B build-win -G \"Visual Studio 17 2022\" -A x64 -DKODA_RHI_BACKEND=Auto -DKODA_FETCH_IMGUI=ON");
-                    if (r1 == 0) r1 = runCmdPipe("cmake --build build-win --config Release");
-                    s_buildOut.push_back(r1 == 0 ? "[OK] Executavel .EXE gerado em build-win/bin/Release/" : "[Aviso] Verifique Visual Studio/CMake no PATH.");
+                const char* compilers[] = { "Visual Studio 2022 (MSVC C++17)", "Compilador Kotlin (kotlinc-native mingwX64)" };
+                ImGui::SetNextItemWidth(310.0f);
+                ImGui::Combo("Compilador .EXE", &s_exeCompilerIdx, compilers, 2);
+                ImGui::SameLine();
+                if (s_exeCompilerIdx == 0) {
+                    if (ImGui::Button("Compilar .EXE (Visual Studio)")) {
+                        s_buildOut.clear();
+                        SaveSceneJSON("build-win/Assets/Main.kscene");
+                        int r1 = runCmdPipe("cmake -B build-win -G \"Visual Studio 17 2022\" -A x64 -DKODA_RHI_BACKEND=Auto -DKODA_EXE_COMPILER=VisualStudio -DKODA_FETCH_IMGUI=ON");
+                        if (r1 == 0) r1 = runCmdPipe("cmake --build build-win --config Release");
+                        s_buildOut.push_back(r1 == 0 ? "[OK] Executavel .EXE gerado em build-win/bin/Release/" : "[Aviso] Verifique Visual Studio/CMake no PATH.");
+                    }
+                } else {
+                    if (ImGui::Button("Compilar .EXE (Compilador Kotlin)")) {
+                        s_buildOut.clear();
+                        std::string kDir = exportKotlinWindowsEntry();
+                        std::string exeOut = kDir + "\\" + std::string(s_appName) + ".exe";
+                        int rk = runCmdPipe("kotlinc-native \"" + kDir + "\\src\\KodaWindowsApp.kt\" -target mingw_x64 -opt -o \"" + exeOut + "\"");
+                        s_buildOut.push_back(rk == 0 ? "[OK] Executavel Kotlin .EXE gerado em " + exeOut : "[Aviso] Instale Kotlin/Native (kotlinc-native) no PATH ou use Gradle mingwX64.");
+                    }
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Executar .EXE")) {
                     ShellExecuteA(g_hwnd, "open", "build-win\\bin\\Release\\KodaGameDev.exe", nullptr, nullptr, SW_SHOWNORMAL);
                 }
             } else if (s_targetIdx == 1) {
+                const char* mobModes[] = { "Android + iOS (KMP Multiplataforma)", "Android (.APK / .AAB)", "iOS (KMP XCFramework / Xcode)" };
+                ImGui::SetNextItemWidth(260.0f); ImGui::Combo("Alvo Mobile", &s_mobileModeIdx, mobModes, 3);
+                ImGui::SetNextItemWidth(260.0f); ImGui::InputText("Android Studio (studio64.exe)", s_studioPath, sizeof(s_studioPath));
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(220.0f); ImGui::InputText("Android SDK", s_androidSdk, sizeof(s_androidSdk));
+
+                if (ImGui::Button("Abrir no Android Studio SDK (KMP)")) {
+                    std::string projDir = exportMobileKmpProject();
+                    const char* fallbackStudio = "C:\\Users\\%USERNAME%\\AppData\\Local\\Programs\\Android Studio\\bin\\studio64.exe";
+                    const char* exe = fs::exists(s_studioPath) ? s_studioPath : fallbackStudio;
+                    HINSTANCE res = ShellExecuteA(g_hwnd, "open", exe, projDir.c_str(), nullptr, SW_SHOWNORMAL);
+                    if ((INT_PTR)res <= 32) {
+                        ShellExecuteA(g_hwnd, "explore", projDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                        s_buildOut.push_back("[KMP] Projeto Android+iOS aberto no Explorer (configure studio64.exe).");
+                    } else {
+                        s_buildOut.push_back("[KMP] Android Studio iniciado com projeto Multiplataforma Android + iOS!");
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Compilar Multiplataforma (Gradle KMP)")) {
+                    std::string projDir = exportMobileKmpProject();
+                    const char* task = (s_mobileModeIdx == 1) ? ":androidApp:assembleRelease"
+                                     : (s_mobileModeIdx == 2) ? ":shared:linkReleaseFrameworkIosArm64"
+                                     : ":androidApp:assembleRelease :shared:assembleXCFramework";
+                    int r = runCmdPipe("cd /d \"" + projDir + "\" && gradlew.bat " + std::string(task));
+                    s_buildOut.push_back(r == 0 ? "[OK] Artefatos Android/iOS KMP gerados via Android Studio SDK!" : "[Aviso] Abra no Android Studio ou verifique ANDROID_HOME/Gradle.");
+                }
+            } else if (s_targetIdx == 2) {
                 if (ImGui::Button("Compilar Navegador WebGPU (Emscripten)")) {
                     s_buildOut.clear();
                     SaveSceneJSON("build-web/Assets/Main.kscene");
                     int r = runCmdPipe("emcmake cmake -B build-web -DKODA_RHI_BACKEND=WebGPU -DKODA_FETCH_IMGUI=ON && cmake --build build-web -j");
                     s_buildOut.push_back(r == 0 ? "[OK] Bundle WebGPU gerado em build-web/web/KodaGameDev.html" : "[Aviso] Ative o Emscripten SDK (emsdk_env) no terminal.");
                 }
-            } else if (s_targetIdx == 2) {
+            } else {
                 if (ImGui::Button("Compilar App Linux (.AppImage / WSL)")) {
                     s_buildOut.clear();
                     SaveSceneJSON("build-linux/Assets/Main.kscene");
                     int r = runCmdPipe("wsl bash -c \"cmake -B build-linux -DKODA_RHI_BACKEND=Vulkan && cmake --build build-linux -j && appimagetool AppDir " + std::string(s_appName) + "-x86_64.AppImage\"");
                     s_buildOut.push_back(r == 0 ? "[OK] AppImage Linux gerado!" : "[Aviso] Instale WSL + g++ + appimagetool ou use toolchain-linux.cmake.");
                 }
-            } else {
-                ImGui::SetNextItemWidth(340.0f);
-                ImGui::InputText("Android Studio (studio64.exe)", s_studioPath, sizeof(s_studioPath));
-                ImGui::SameLine();
-                if (ImGui::Button("Chamar Android Studio")) {
-                    std::string projDir = exportAndroidGradleProject();
-                    const char* fallbackStudio = "C:\\Users\\%USERNAME%\\AppData\\Local\\Programs\\Android Studio\\bin\\studio64.exe";
-                    const char* exe = fs::exists(s_studioPath) ? s_studioPath : fallbackStudio;
-                    HINSTANCE res = ShellExecuteA(g_hwnd, "open", exe, projDir.c_str(), nullptr, SW_SHOWNORMAL);
-                    if ((INT_PTR)res <= 32) {
-                        ShellExecuteA(g_hwnd, "explore", projDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-                        s_buildOut.push_back("[Android] Projeto aberto no Explorer (configure o caminho do studio64.exe).");
-                    } else {
-                        s_buildOut.push_back("[Android] Android Studio iniciado com o projeto pronto para gerar APK!");
-                    }
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Gerar .APK (Gradle)")) {
-                    std::string projDir = exportAndroidGradleProject();
-                    int r = runCmdPipe("cd /d \"" + projDir + "\" && gradlew.bat assembleRelease");
-                    s_buildOut.push_back(r == 0 ? "[OK] APK gerado em app/build/outputs/apk/release/" : "[Aviso] Abra no Android Studio ou execute gradlew assembleRelease.");
-                }
             }
 #else
-            ImGui::Text("Executando no Navegador (%s). Use a compilacao desktop no Windows para gerar .EXE/.APK.", g_envProfile.rhiLabel);
+            ImGui::Text("Executando no Navegador (%s). Use a compilacao desktop para gerar .EXE (VS/Kotlin) ou Android+iOS (KMP).", g_envProfile.rhiLabel);
 #endif
 
             ImGui::BeginChild("build_log_child", ImVec2(-1, -1), true);

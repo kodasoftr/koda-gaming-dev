@@ -1,6 +1,14 @@
 export type MeshPrimitive = 'Cube' | 'Sphere' | 'Plane' | 'Cylinder' | 'Cone' | 'Quad2D' | 'CustomModel';
 
-export type ModelFormat = 'obj' | 'gltf' | 'glb' | 'fbx';
+export type ModelFormat = 'obj' | 'gltf' | 'glb' | 'fbx' | 'dae' | 'stl' | 'ply' | '3ds' | 'usdz';
+
+export type EffectPreset =
+  | 'None'
+  | 'EmissiveGlow'
+  | 'RimHolo'
+  | 'PulseAura'
+  | 'TrailSparks'
+  | 'OutlineToon';
 
 export type EntityKind = 'Mesh3D' | 'Rig3D' | 'Rig2D' | 'Sprite2D' | 'PointLight' | 'Camera';
 
@@ -72,6 +80,14 @@ export interface RigPose {
 export interface BoneTransformOverride {
   position?: Vec3;
   rotation: Vec3;
+  scale?: Vec3;
+}
+
+export interface SavedBonePose {
+  id: string;
+  name: string;
+  boneOverrides: Record<string, BoneTransformOverride>;
+  rigPose?: RigPose;
 }
 
 export interface TimelineKeyframe {
@@ -215,6 +231,19 @@ export interface EngineEntity {
   metallic: number;
   roughness: number;
   wireframe: boolean;
+  normalMapUrl?: string;
+  roughnessMapUrl?: string;
+  metallicMapUrl?: string;
+  emissiveMapUrl?: string;
+  aoMapUrl?: string;
+  emissiveColor?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  doubleSided?: boolean;
+  usePbrMaterial?: boolean;
+  effectPreset?: EffectPreset;
+  savedPoses?: SavedBonePose[];
+  playClipOnStart?: boolean;
   sprite?: SpriteConfig;
   camera?: CameraConfig;
   health?: HealthConfig;
@@ -277,7 +306,30 @@ export const DEFAULT_RIG_POSE: RigPose = {
   legR: { x: 0, y: 0, z: 0 },
 };
 
-export const BUILTIN_RIG_BONES = ['spine', 'head', 'armL', 'armR', 'legL', 'legR'];
+export const BUILTIN_RIG_BONES = [
+  'hips',
+  'spine',
+  'head',
+  'armL',
+  'forearmL',
+  'armR',
+  'forearmR',
+  'legL',
+  'shinL',
+  'legR',
+  'shinR',
+];
+
+export const BUILTIN_BONE_MIRROR_PAIRS: Record<string, string> = {
+  armL: 'armR',
+  armR: 'armL',
+  forearmL: 'forearmR',
+  forearmR: 'forearmL',
+  legL: 'legR',
+  legR: 'legL',
+  shinL: 'shinR',
+  shinR: 'shinL',
+};
 
 export const DEFAULT_ANIMATOR_STATES: AnimatorStateDef[] = [
   {
@@ -365,6 +417,36 @@ export type ProjectIconId =
   | 'shield'
   | 'sparkles';
 
+export type GameUIElementType = 'panel' | 'text' | 'button' | 'bar' | 'image';
+
+export type GameUIAction = 'none' | 'restart_game' | 'toggle_pause' | 'stop_play' | 'hide_target' | 'show_target';
+
+export type GameUIVisibility = 'always' | 'when_playing' | 'when_won' | 'when_gameover';
+
+export interface GameUIElement {
+  id: string;
+  name: string;
+  type: GameUIElementType;
+  x: number; // porcentagem 0..100 da tela (centro ou esquerda-topo)
+  y: number; // porcentagem 0..100
+  width: number; // px
+  height: number; // px
+  text?: string;
+  bindVar?: 'none' | 'hp' | 'score' | 'ko' | 'enemies' | 'spawners' | 'time';
+  bgColor: string;
+  textColor: string;
+  borderColor?: string;
+  accentColor?: string;
+  fontSize?: number;
+  borderRadius?: number;
+  opacity?: number;
+  imageUrl?: string;
+  action?: GameUIAction;
+  actionTargetId?: string;
+  visible: boolean;
+  visibilityRule?: GameUIVisibility;
+}
+
 export interface KodaProject {
   id: string;
   name: string;
@@ -377,4 +459,6 @@ export interface KodaProject {
   entities: EngineEntity[];
   scripts: ScriptAsset[];
   transitions: AnimatorTransition[];
+  gameUI?: GameUIElement[];
 }
+

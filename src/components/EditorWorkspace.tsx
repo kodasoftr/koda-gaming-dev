@@ -39,15 +39,21 @@ import {
   Camera as CameraIcon,
   Gamepad2,
   Heart,
+  LayoutGrid,
 } from 'lucide-react';
 import { Viewport3D } from './Viewport3D';
 import { AnimatorStateGraph, AnimationTimelinePanel } from './AnimatorPanels';
 import { ScriptEditorPanel } from './ScriptEditorPanel';
+import { AiStudioDrawer } from './AiStudioDrawer';
+import { UiBuilderPanel } from './UiBuilderPanel';
 import {
+  MODEL_FILE_ACCEPT,
+  parseModelBundle,
   parseModelFile,
   sampleClipToTimelineKeyframes,
   type ParsedModelResult,
 } from '../utils/modelLoaders';
+import { applyEngineAction, type EngineAction } from '../utils/sceneActionExecutor';
 import { SCRIPT_TEMPLATES } from '../utils/scriptRuntime';
 import {
   BUILTIN_SPRITE_COIN,
@@ -57,7 +63,9 @@ import {
   makeDefaultCameraConfig,
 } from '../utils/projectStorage';
 import { detectPlatformRuntime, getQuickPlatformInfo } from '../utils/platformRuntime';
+import { kodaAudioRuntime } from '../utils/audioRuntime';
 import {
+  BUILTIN_BONE_MIRROR_PAIRS,
   BUILTIN_RIG_BONES,
   DEFAULT_ANIMATOR_STATES,
   DEFAULT_INPUT_SETTINGS,
@@ -65,9 +73,12 @@ import {
   generateGuid,
   type AnimationClipData,
   type AnimatorStateName,
+  type BoneTransformOverride,
+  type EffectPreset,
   type EngineEntity,
   type EngineInputSettings,
   type EntityKind,
+  type GameUIElement,
   type GizmoMode,
   type GizmoSpace,
   type ImportedModelAsset,
@@ -75,8 +86,8 @@ import {
   type LogEntry,
   type MechanicPreset,
   type MeshPrimitive,
-  type ModelFormat,
   type RigPose,
+  type SavedBonePose,
   type ScriptAsset,
   type TexturePreset,
   type TimelineKeyframe,
@@ -170,6 +181,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [entities, setEntities] = useState<EngineEntity[]>(project.entities);
   const [scripts, setScripts] = useState<ScriptAsset[]>(project.scripts);
   const [transitions, setTransitions] = useState(project.transitions);
+  const [gameUI, setGameUI] = useState<GameUIElement[]>(project.gameUI ?? []);
   const [inputSettings, setInputSettings] = useState<EngineInputSettings>(
     project.inputSettings ?? DEFAULT_INPUT_SETTINGS
   );
@@ -182,7 +194,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [hierarchySearch, setHierarchySearch] = useState('');
   const [showAddMenu, setShowAddMenu] = useState(false);
 
-  const [centerView, setCenterView] = useState<'scene' | 'animator' | 'scripts'>('scene');
+  const [centerView, setCenterView] = useState<'scene' | 'animator' | 'scripts' | 'ui'>('scene');
   const [activeScriptId, setActiveScriptId] = useState<string | null>(project.scripts[0]?.id ?? null);
 
   const [showLeftPanel, setShowLeftPanel] = useState(true);
@@ -248,20 +260,23 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     msg: 'HLSL compilado (vs_5_0 / ps_5_0).',
   });
 
-  const [mcpInput, setMcpInput] = useState('create_rig Hero_IA 2 0 1');
-  const [mcpLog, setMcpLog] = useState<string[]>([
-    'MCP pronto: create_rig <nome> <x> <y> <z> | create_entity <nome> <x> <y> <z>',
-  ]);
+  const [bridgeConnected, setBridgeConnected] = useState(false);
+  const [poseNameDraft, setPoseNameDraft] = useState('');
+  const [pbrSlotTarget, setPbrSlotTarget] = useState<
+    'customTextureUrl' | 'normalMapUrl' | 'roughnessMapUrl' | 'metallicMapUrl' | 'emissiveMapUrl' | 'aoMapUrl'
+  >('customTextureUrl');
 
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const texInputRef = useRef<HTMLInputElement | null>(null);
   const spriteInputRef = useRef<HTMLInputElement | null>(null);
+  const pbrMapInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sincroniza estado ao trocar de projeto
   useEffect(() => {
     setEntities(project.entities);
     setScripts(project.scripts);
     setTransitions(project.transitions);
+    setGameUI(project.gameUI ?? []);
     setInputSettings(project.inputSettings ?? DEFAULT_INPUT_SETTINGS);
     setIs2DView(project.mode === '2D');
     setSelectedId(project.entities[1]?.id ?? project.entities[0]?.id ?? null);
@@ -286,13 +301,18 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       entities,
       scripts,
       transitions,
+      gameUI,
     });
-  }, [entities, scripts, transitions, inputSettings, isPlaying]);
+  }, [entities, scripts, transitions, gameUI, inputSettings, isPlaying]);
 
   const selectedEntity = entities.find((e) => e.id === selectedId) ?? null;
 
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isPlayingRef.current) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'w' || e.key === 'W') setGizmoMode('translate');
@@ -302,15 +322,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  useEffect(() => {
-    if (!isCameraMaximized) return;
-    const onEsc = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setIsCameraMaximized(false);
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [isCameraMaximized]);
 
   useEffect(() => {
     if (!clipPreviewPlaying) return;
@@ -485,34 +496,37 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     appendLog(`Criado: ${created.name} (${kind})`);
   };
 
-  const handleImport3DModel = async (file: File) => {
-    const extMatch = file.name.toLowerCase().match(/\.(fbx|obj|gltf|glb)$/);
-    if (!extMatch) {
-      appendLog(`Formato não suportado: ${file.name}. Use .fbx, .obj, .gltf ou .glb.`, 'Error');
-      return;
-    }
-    const format = extMatch[1] as ModelFormat;
-
+  const handleImportModelBundle = async (files: File[]) => {
+    if (files.length === 0) return;
     try {
-      const data: string | ArrayBuffer =
-        format === 'glb' || format === 'fbx' ? await file.arrayBuffer() : await file.text();
-      const assetId = `mdl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const parsed = await parseModelFile(assetId, file.name, format, data);
-
-      setParsedModels((prev) => ({ ...prev, [assetId]: parsed }));
-      setImportedAssets((prev) => [...prev, parsed.asset]);
-      spawnEntity('Mesh3D', 'CustomModel', parsed.asset.name, { x: 0, y: 0, z: 0 }, parsed.asset);
-
+      const parsedList = await parseModelBundle(files);
+      if (parsedList.length === 0) {
+        appendLog('Nenhum arquivo 3D válido encontrado (.glb, .gltf, .fbx, .obj, .dae, .stl, .ply, .3ds, .usdz).', 'Warning');
+        return;
+      }
+      for (const parsed of parsedList) {
+        setParsedModels((prev) => ({ ...prev, [parsed.asset.id]: parsed }));
+        setImportedAssets((prev) => [...prev, parsed.asset]);
+        spawnEntity('Mesh3D', 'CustomModel', parsed.asset.name, { x: 0, y: 0, z: 0 }, parsed.asset);
+        if (parsed.clips.length > 0) setClipPreviewPlaying(true);
+        appendLog(
+          `Modelo .${parsed.asset.format.toUpperCase()} importado: ${parsed.asset.name} (${parsed.asset.boneNames.length} ossos, ${parsed.clips.length} clipes).`
+        );
+      }
       setBottomTab('timeline');
       setDrawerOpen(true);
-      if (parsed.clips.length > 0) setClipPreviewPlaying(true);
-      appendLog(
-        `Modelo .${format.toUpperCase()} importado: ${file.name} (${parsed.asset.boneNames.length} ossos, ${parsed.clips.length} clipes).`
-      );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao interpretar arquivo 3D';
-      appendLog(`Falha ao importar ${file.name}: ${msg}`, 'Error');
+      const msg = err instanceof Error ? err.message : 'Erro ao interpretar arquivo(s) 3D';
+      appendLog(`Falha ao importar 3D: ${msg}`, 'Error');
     }
+  };
+
+  const handleImportTripoGlb = async (fileName: string, buffer: ArrayBuffer) => {
+    const assetId = `tripo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const parsed = await parseModelFile(assetId, fileName, 'glb', buffer);
+    setParsedModels((prev) => ({ ...prev, [assetId]: parsed }));
+    setImportedAssets((prev) => [...prev, parsed.asset]);
+    spawnEntity('Mesh3D', 'CustomModel', parsed.asset.name, { x: 0, y: 0, z: 0 }, parsed.asset);
   };
 
   const readImageAsDataUrl = (file: File): Promise<string> =>
@@ -549,6 +563,22 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     appendLog(`${isGif ? 'GIF animado' : 'Textura/Sprite'} importado: ${file.name}`);
   };
 
+  const handleImportPbrMap = async (
+    file: File,
+    slot: 'customTextureUrl' | 'normalMapUrl' | 'roughnessMapUrl' | 'metallicMapUrl' | 'emissiveMapUrl' | 'aoMapUrl'
+  ) => {
+    if (!selectedEntity) return;
+    const url = await readImageAsDataUrl(file);
+    setCustomTextures((prev) => [...prev, { name: file.name, url }]);
+    updateSelected((ent) => ({
+      ...ent,
+      usePbrMaterial: true,
+      texturePreset: slot === 'customTextureUrl' ? 'Custom' : ent.texturePreset,
+      [slot]: url,
+    }));
+    appendLog(`Mapa PBR (${slot.replace('Url', '')}) aplicado: ${file.name}`);
+  };
+
   const handleImportSpriteFile = async (file: File) => {
     const url = await readImageAsDataUrl(file);
     const isGif = /\.gif$/i.test(file.name) || file.type === 'image/gif';
@@ -575,10 +605,13 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     e.preventDefault();
     setIsDraggingFile(false);
     const files = Array.from(e.dataTransfer.files);
+    const has3DPrimary = files.some((f) => /\.(fbx|obj|gltf|glb|dae|stl|ply|3ds|usdz)$/i.test(f.name));
+    if (has3DPrimary) {
+      await handleImportModelBundle(files);
+      return;
+    }
     for (const f of files) {
-      if (/\.(fbx|obj|gltf|glb)$/i.test(f.name)) {
-        await handleImport3DModel(f);
-      } else if (/\.gif$/i.test(f.name)) {
+      if (/\.gif$/i.test(f.name)) {
         await handleImportSpriteFile(f);
       } else if (/\.(png|jpg|jpeg|webp|bmp)$/i.test(f.name)) {
         if (selectedEntity && selectedEntity.kind === 'Sprite2D') {
@@ -676,7 +709,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     );
   };
 
-  const handleBoneTransform = (id: number, boneName: string, pos: Vec3, rot: Vec3) => {
+  const handleBoneTransform = (id: number, boneName: string, pos: Vec3, rot: Vec3, scale?: Vec3) => {
     setEntities((prev) =>
       prev.map((ent) => {
         if (ent.id !== id) return ent;
@@ -687,8 +720,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         let nextAnim = ent.animator;
         if (isRecording) {
           let nextKfs = upsertKeyframes(ent.animator.keyframes, clipScrubTime, boneName, 'rotation', rot);
-          if (ent.primitive === 'CustomModel') {
+          if (ent.primitive === 'CustomModel' || boneName === 'hips' || Math.abs(pos.x) > 0.001 || Math.abs(pos.y) > 0.001 || Math.abs(pos.z) > 0.001) {
             nextKfs = upsertKeyframes(nextKfs, clipScrubTime, boneName, 'position', pos);
+          }
+          if (scale) {
+            nextKfs = upsertKeyframes(nextKfs, clipScrubTime, boneName, 'scale', scale);
           }
           nextAnim = syncRecordingIntoClip(ent, nextKfs);
         }
@@ -698,13 +734,169 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           activeBlenderClip: isRecording ? null : ent.activeBlenderClip,
           boneOverrides: {
             ...ent.boneOverrides,
-            [boneName]: { position: pos, rotation: rot },
+            [boneName]: {
+              position: pos,
+              rotation: rot,
+              scale: scale ?? ent.boneOverrides[boneName]?.scale,
+            },
           },
           animator: nextAnim,
         };
       })
     );
   };
+
+  const handleResetRigPose = () => {
+    if (!selectedEntity) return;
+    updateSelected((ent) => ({
+      ...ent,
+      rigPose: { ...DEFAULT_RIG_POSE },
+      boneOverrides: {},
+    }));
+    appendLog(`Pose de ossos resetada em '${selectedEntity.name}'.`);
+  };
+
+  const handleMirrorRigPose = () => {
+    if (!selectedEntity) return;
+    updateSelected((ent) => {
+      const nextOv: Record<string, BoneTransformOverride> = { ...ent.boneOverrides };
+      const nextRig = { ...ent.rigPose };
+      for (const [src, dst] of Object.entries(BUILTIN_BONE_MIRROR_PAIRS)) {
+        if (!src.endsWith('L')) continue;
+        const srcRot = ent.boneOverrides[src]?.rotation ?? (src in ent.rigPose ? ent.rigPose[src as keyof RigPose] : null);
+        const srcPos = ent.boneOverrides[src]?.position;
+        if (srcRot) {
+          const mirroredRot = { x: srcRot.x, y: -srcRot.y, z: -srcRot.z };
+          nextOv[dst] = {
+            position: srcPos ? { x: -srcPos.x, y: srcPos.y, z: srcPos.z } : nextOv[dst]?.position,
+            rotation: mirroredRot,
+            scale: ent.boneOverrides[src]?.scale ?? nextOv[dst]?.scale,
+          };
+          if (dst in nextRig) {
+            (nextRig as Record<string, Vec3>)[dst] = mirroredRot;
+          }
+        }
+      }
+      return { ...ent, rigPose: nextRig, boneOverrides: nextOv };
+    });
+    appendLog(`Pose espelhada (L → R) em '${selectedEntity.name}'.`);
+  };
+
+  const handleSaveBonePose = () => {
+    if (!selectedEntity) return;
+    const cleanName = poseNameDraft.trim() || `Pose_${(selectedEntity.savedPoses?.length ?? 0) + 1}`;
+    const saved: SavedBonePose = {
+      id: `pose_${Date.now()}`,
+      name: cleanName,
+      boneOverrides: JSON.parse(JSON.stringify(selectedEntity.boneOverrides)),
+      rigPose: JSON.parse(JSON.stringify(selectedEntity.rigPose)),
+    };
+    updateSelected((ent) => ({
+      ...ent,
+      savedPoses: [...(ent.savedPoses ?? []), saved],
+    }));
+    setPoseNameDraft('');
+    appendLog(`Pose '${cleanName}' salva em '${selectedEntity.name}'.`);
+  };
+
+  const handleLoadBonePose = (pose: SavedBonePose) => {
+    updateSelected((ent) => ({
+      ...ent,
+      boneOverrides: JSON.parse(JSON.stringify(pose.boneOverrides)),
+      rigPose: pose.rigPose ? JSON.parse(JSON.stringify(pose.rigPose)) : ent.rigPose,
+    }));
+  };
+
+  const liveStateRef = useRef({ entities, scripts, nextId, is2DView });
+  liveStateRef.current = { entities, scripts, nextId, is2DView };
+
+  const handleApplyEngineActions = (actions: EngineAction[], sourceLabel: string) => {
+    if (!actions.length) return;
+    let curEntities = liveStateRef.current.entities;
+    let curScripts = liveStateRef.current.scripts;
+    let curNextId = liveStateRef.current.nextId;
+    let lastSelected: number | undefined;
+
+    for (const act of actions) {
+      const res = applyEngineAction(
+        {
+          entities: curEntities,
+          scripts: curScripts,
+          nextId: curNextId,
+          is2DView: liveStateRef.current.is2DView,
+        },
+        act
+      );
+      curEntities = res.entities;
+      curScripts = res.scripts;
+      curNextId = res.nextId;
+      if (res.selectedId !== undefined) lastSelected = res.selectedId;
+      if (res.summary) appendLog(`[${sourceLabel}] ${res.summary}`);
+    }
+
+    setEntities(curEntities);
+    setScripts(curScripts);
+    setNextId(curNextId);
+    if (lastSelected !== undefined) setSelectedId(lastSelected);
+  };
+
+  const handleApplyRef = useRef(handleApplyEngineActions);
+  handleApplyRef.current = handleApplyEngineActions;
+
+  // Sincronização em tempo real com MCP Server / HTTP REST API (/api/v1/scene/*)
+  useEffect(() => {
+    if (isPlaying) return;
+    const timer = setTimeout(() => {
+      fetch('/api/v1/scene/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          projectName: project.name,
+          mode: project.mode,
+          entities: entities.map((e) => ({
+            id: e.id,
+            name: e.name,
+            kind: e.kind,
+            position: e.position,
+            rotation: e.rotation,
+            scale: e.scale,
+            boneNames: e.boneNames,
+            clips: e.animator.clips.map((c) => c.name),
+            mechanicPreset: e.script.mechanicPreset,
+            effectPreset: e.effectPreset ?? 'None',
+          })),
+          scripts: scripts.map((s) => ({ id: s.id, name: s.name, language: s.language })),
+          transitions,
+        }),
+      }).catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [entities, scripts, transitions, project.id, project.name, project.mode, isPlaying]);
+
+  useEffect(() => {
+    const es = new EventSource('/api/v1/scene/events');
+    es.onopen = () => setBridgeConnected(true);
+    es.onerror = () => setBridgeConnected(false);
+    es.addEventListener('command', (ev) => {
+      try {
+        const cmd = JSON.parse((ev as MessageEvent).data) as {
+          type?: EngineAction['type'];
+          payload?: Record<string, unknown>;
+          source?: string;
+        };
+        if (cmd.type && cmd.payload) {
+          handleApplyRef.current([{ type: cmd.type, payload: cmd.payload }], cmd.source || 'MCP');
+        }
+      } catch {
+        // ignore invalid SSE event
+      }
+    });
+    return () => {
+      es.close();
+      setBridgeConnected(false);
+    };
+  }, []);
 
   const handleCreateScript = (templateKey: keyof typeof SCRIPT_TEMPLATES, customName?: string) => {
     const tpl = SCRIPT_TEMPLATES[templateKey];
@@ -778,18 +970,22 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   };
 
   const handleTogglePlay = () => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && activeEl.tagName === 'BUTTON') activeEl.blur();
     if (!isPlaying) {
+      kodaAudioRuntime.unlock();
       setPlaySnapshot(JSON.parse(JSON.stringify(entities)));
+      setCenterView('scene');
       setIsPlaying(true);
       setIsPaused(false);
-      appendLog('Simulação iniciada (Play Mode).');
+      appendLog('Simulação iniciada em memória compartilhada (Fixed 60Hz + Audio 3D).');
     } else if (playSnapshot) {
       setEntities(playSnapshot);
       setPlaySnapshot(null);
       setIsPlaying(false);
       setIsPaused(false);
       setIsCameraMaximized(false);
-      appendLog('Simulação parada.');
+      appendLog('Simulação parada (snapshot restaurado em O(1)).');
     }
   };
 
@@ -799,6 +995,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       entities,
       scripts,
       transitions,
+      gameUI,
       updatedAt: new Date().toLocaleDateString('pt-BR'),
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -809,37 +1006,6 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     appendLog(`Projeto exportado: ${project.name}.kproj`);
-  };
-
-  const handleValidateShader = () => {
-    if (!shaderSrc.includes('VS(') || !shaderSrc.includes('PS(')) {
-      setShaderStatus({ ok: false, msg: 'Erro (X3501): VS() e PS() obrigatórios.' });
-      return;
-    }
-    setShaderStatus({ ok: true, msg: 'HLSL compilado (vs_5_0 / ps_5_0).' });
-  };
-
-  const handleRunMCP = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parts = mcpInput.trim().split(/\s+/);
-    const cmd = parts[0];
-    if (cmd === 'create_rig') {
-      const name = parts[1] || 'Rig_MCP';
-      const x = parseFloat(parts[2] ?? '0') || 0;
-      const y = parseFloat(parts[3] ?? '0') || 0;
-      const z = parseFloat(parts[4] ?? '0') || 0;
-      spawnEntity('Rig3D', 'Cube', name, { x, y, z });
-      setMcpLog((p) => [...p, `MCP OK: Rig3D '${name}' criado em (${x}, ${y}, ${z})`]);
-    } else if (cmd === 'create_entity') {
-      const name = parts[1] || 'Cubo_MCP';
-      const x = parseFloat(parts[2] ?? '0') || 0;
-      const y = parseFloat(parts[3] ?? '1') || 1;
-      const z = parseFloat(parts[4] ?? '0') || 0;
-      spawnEntity('Mesh3D', 'Cube', name, { x, y, z });
-      setMcpLog((p) => [...p, `MCP OK: Cubo '${name}' criado`]);
-    } else {
-      setMcpLog((p) => [...p, 'Use: create_rig <nome> x y z | create_entity <nome> x y z']);
-    }
   };
 
   const visibleHierarchy = entities.filter((e) =>
@@ -855,29 +1021,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           selectedEntity && selectedBoneName in selectedEntity.rigPose
             ? selectedEntity.rigPose[selectedBoneName as keyof RigPose]
             : { x: 0, y: 0, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
       }
     : null;
 
-  const drawerLabels: Record<BottomDrawerTab, string> = {
-    timeline: 'Animation Timeline',
-    assets: 'Project Assets',
-    input: 'Controles Nativos (Teclado / Touch / Controle / Mouse)',
-    console: 'Console',
-    shader: 'Shader HLSL',
-    rdg: 'Render Graph (RDG)',
-    mcp: 'Agente IA / MCP',
-  };
-
   return (
-    <div className="flex flex-col h-[calc(100vh-49px)] min-h-[640px] bg-[#0B0D11]">
+    <div className="flex flex-col h-[calc(100vh-49px)] min-h-[640px] bg-[#090B0F]">
       <input
         ref={modelInputRef}
         type="file"
-        accept=".fbx,.obj,.gltf,.glb"
+        multiple
+        accept={MODEL_FILE_ACCEPT}
         className="hidden"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleImport3DModel(f);
+          const files = Array.from(e.target.files || []);
+          if (files.length > 0) handleImportModelBundle(files);
           e.target.value = '';
         }}
       />
@@ -903,12 +1061,23 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           e.target.value = '';
         }}
       />
+      <input
+        ref={pbrMapInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/bmp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportPbrMap(f, pbrSlotTarget);
+          e.target.value = '';
+        }}
+      />
 
-      {/* Barra Superior Minimalista */}
-      <div className="h-10 flex items-center justify-between gap-3 px-3 bg-[#131720] border-b border-white/[0.08] shrink-0">
-        {/* Esquerda: Gizmos + 2D/3D */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center bg-[#0B0D11] border border-white/10 rounded p-0.5">
+      {/* Sub-barra de Ferramentas do Estúdio */}
+      <div className="h-10 flex items-center justify-between gap-3 px-3 bg-[#161A23] border-b border-white/[0.08] shrink-0">
+        {/* Esquerda: Transform, Espaço, 2D/3D, Grid, Wireframe */}
+        <div className="flex items-center gap-2">
+          <div className="flex items-center bg-[#090B0F] border border-white/[0.08] rounded-md p-0.5">
             {(
               [
                 { mode: 'translate', icon: Move, label: 'Mover (W)' },
@@ -932,27 +1101,29 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           <button
             onClick={() => setGizmoSpace((s) => (s === 'world' ? 'local' : 'world'))}
             title="Alternar espaço Global/Local"
-            className="px-2 py-1 rounded bg-[#0B0D11] border border-white/10 text-[11px] text-slate-300 hover:text-white"
+            className="px-2.5 py-1 rounded-md bg-[#090B0F] border border-white/[0.08] text-[11px] font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
           >
             {gizmoSpace === 'world' ? 'Global' : 'Local'}
           </button>
 
+          <div className="w-px h-4 bg-white/[0.08]" aria-hidden="true" />
+
           <button
             onClick={() => setIs2DView((v) => !v)}
-            className={`px-2 py-1 rounded border text-[11px] font-medium ${
+            className={`px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 ${
               is2DView
                 ? 'bg-blue-600/20 border-blue-500/40 text-blue-300'
-                : 'bg-[#0B0D11] border-white/10 text-slate-300'
+                : 'bg-[#090B0F] border-white/[0.08] text-slate-300 hover:text-white'
             }`}
           >
-            {is2DView ? '2D' : '3D'}
+            {is2DView ? 'Modo 2D' : 'Modo 3D'}
           </button>
 
           <button
             onClick={() => setShowGrid((g) => !g)}
             title="Mostrar/Ocultar Grid"
-            className={`p-1.5 rounded border ${
-              showGrid ? 'bg-blue-600/20 border-blue-500/40 text-blue-300' : 'bg-[#0B0D11] border-white/10 text-slate-400'
+            className={`p-1.5 rounded-md border transition-colors ${
+              showGrid ? 'bg-blue-600/20 border-blue-500/40 text-blue-300' : 'bg-[#090B0F] border-white/[0.08] text-slate-400 hover:text-white'
             }`}
           >
             <Grid className="w-3.5 h-3.5" />
@@ -961,8 +1132,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           <button
             onClick={() => setGlobalWireframe((w) => !w)}
             title="Modo Wireframe"
-            className={`p-1.5 rounded border ${
-              globalWireframe ? 'bg-blue-600/20 border-blue-500/40 text-blue-300' : 'bg-[#0B0D11] border-white/10 text-slate-400'
+            className={`p-1.5 rounded-md border transition-colors ${
+              globalWireframe ? 'bg-blue-600/20 border-blue-500/40 text-blue-300' : 'bg-[#090B0F] border-white/[0.08] text-slate-400 hover:text-white'
             }`}
           >
             <Box className="w-3.5 h-3.5" />
@@ -973,63 +1144,65 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             onClick={handleTogglePlay}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-4 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               isPlaying
-                ? 'bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/30'
+                ? 'bg-red-600/20 border border-red-500/40 text-red-300 hover:bg-red-600/30'
                 : 'bg-blue-600 hover:bg-blue-500 text-white'
             }`}
           >
             {isPlaying ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {isPlaying ? 'Stop' : 'Play'}
+            {isPlaying ? 'Parar' : 'Jogar'}
           </button>
           {isPlaying && (
             <button
               onClick={() => setIsPaused((p) => !p)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 text-xs text-white"
+              title="Pausar / Retomar"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-xs text-white whitespace-nowrap shrink-0"
             >
               <Pause className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Direita: Importar 3D / Textura / Exportar .kproj */}
+        {/* Direita: Importar 3D / Sprite / Salvar .kproj / Telemetria Tabular */}
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => modelInputRef.current?.click()}
-            title="Importar modelo 3D (.fbx, .obj, .gltf, .glb)"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-[11px] text-slate-200 whitespace-nowrap"
+            title="Importar modelo 3D (.glb, .gltf, .fbx, .obj+.mtl, .dae, .stl, .ply, .3ds, .usdz)"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#090B0F] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-slate-200 whitespace-nowrap shrink-0"
           >
-            <Upload className="w-3.5 h-3.5" /> + 3D
+            <Upload className="w-3.5 h-3.5" /> + Modelo 3D
           </button>
           <button
             onClick={() => spriteInputRef.current?.click()}
             title="Importar Sprite PNG ou GIF animado"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-[11px] text-slate-200 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#090B0F] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-slate-200 whitespace-nowrap shrink-0"
           >
             <ImageIcon className="w-3.5 h-3.5" /> + Sprite/GIF
           </button>
           <button
             onClick={handleExportProjectFile}
             title="Exportar projeto (.kproj) para importar depois"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-[11px] text-slate-200 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#090B0F] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-slate-200 whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5" /> .kproj
+            <Download className="w-3.5 h-3.5" /> Salvar .kproj
           </button>
-          <span className="font-mono text-[11px] text-slate-400 tabular-nums pl-1 hidden sm:inline">
+          <span className="font-mono text-[11px] text-slate-400 tabular-nums pl-2 hidden xl:inline whitespace-nowrap">
             {stats.backendLabel ? `${stats.backendLabel} · ` : ''}
             {stats.fps} FPS
           </span>
         </div>
       </div>
 
-      {/* Área Principal: Rail de Ícones à Esquerda + Hierarquia + Centro + Inspetor */}
+      {/* Área Principal: Rail de Ícones + Hierarquia + Centro + Inspetor */}
       <div className="flex-1 flex min-h-0">
-        {/* RAIL DE ÍCONES MINIMALISTA (acessa todas as abas e painéis) */}
-        <nav className="w-11 flex flex-col items-center justify-between py-2 bg-[#10131A] border-r border-white/[0.08] shrink-0">
+        {/* RAIL DE ÍCONES DO ESTÚDIO */}
+        <nav className="w-11 flex flex-col items-center justify-between py-2.5 bg-[#11141B] border-r border-white/[0.08] shrink-0">
           <div className="flex flex-col items-center gap-1">
             {(
               [
                 { id: 'scene', icon: Box, title: 'Viewport 3D / 2D' },
+                { id: 'ui', icon: LayoutGrid, title: 'Interface do Jogo (UI / HUD / Menus)' },
                 { id: 'animator', icon: GitBranch, title: 'Animator (Máquina de Estados)' },
                 { id: 'scripts', icon: Code2, title: 'Código / Scripts (C# / Kotlin)' },
               ] as const
@@ -1040,15 +1213,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 title={title}
                 className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
                   centerView === id
-                    ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40'
-                    : 'text-slate-400 hover:text-white hover:bg-white/5'
+                    ? 'bg-blue-600/20 text-blue-400 border border-blue-500/40'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent'
                 }`}
               >
                 <Icon className="w-4 h-4" />
               </button>
             ))}
 
-            <div className="w-5 h-px bg-white/10 my-1.5" />
+            <div className="w-5 h-px bg-white/[0.08] my-1.5" />
 
             {(
               [
@@ -1056,9 +1229,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 { id: 'assets', icon: Folder, title: 'Project Assets' },
                 { id: 'input', icon: Gamepad2, title: 'Controles Nativos (Touch / Teclado / Controle)' },
                 { id: 'console', icon: Terminal, title: 'Console' },
-                { id: 'shader', icon: Sliders, title: 'Editor HLSL' },
+                { id: 'shader', icon: Sliders, title: 'Editor HLSL / WGSL' },
                 { id: 'rdg', icon: Cpu, title: 'Render Graph (RDG)' },
-                { id: 'mcp', icon: Sparkles, title: 'Agente IA / MCP' },
+                { id: 'mcp', icon: Sparkles, title: 'Hub IA / CLI / MCP / Tripo 3D' },
               ] as const
             ).map(({ id, icon: Icon, title }) => {
               const isActive = drawerOpen && bottomTab === id;
@@ -1069,8 +1242,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   title={title}
                   className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
                     isActive
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : 'text-slate-400 hover:text-white hover:bg-white/5'
+                      ? 'bg-blue-600/20 text-blue-400 border border-blue-500/40'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -1267,7 +1440,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             {isDraggingFile && (
               <div className="absolute inset-0 z-30 bg-blue-600/20 border-2 border-dashed border-blue-400 flex items-center justify-center pointer-events-none">
                 <div className="bg-[#0B0D11]/90 px-4 py-2 rounded text-xs font-medium text-white border border-blue-400/50">
-                  Solte modelos .FBX, .OBJ, .GLTF, .GLB ou texturas PNG/JPG
+                  Solte modelos .GLB, .GLTF, .FBX, .OBJ+.MTL, .DAE, .STL, .PLY, .3DS, .USDZ ou texturas PBR
                 </div>
               </div>
             )}
@@ -1278,8 +1451,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 scripts={scripts}
                 parsedModels={parsedModels}
                 transitions={transitions}
+                gameUI={gameUI}
                 selectedId={selectedId}
                 onSelectEntity={setSelectedId}
+                onSelectBone={(entId, bName) => {
+                  setSelectedId(entId);
+                  setEntities((prev) =>
+                    prev.map((item) => (item.id === entId ? { ...item, selectedBone: bName } : item))
+                  );
+                }}
                 onTransformEntity={handleTransformEntity}
                 onBoneTransform={handleBoneTransform}
                 isPlaying={isPlaying}
@@ -1296,6 +1476,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 inputSettings={inputSettings}
                 isMaximized={isCameraMaximized}
                 onToggleMaximize={() => setIsCameraMaximized((v) => !v)}
+                onStopPlay={handleTogglePlay}
+                onTogglePause={() => setIsPaused((p) => !p)}
                 onUpdateInputSettings={setInputSettings}
                 onRestartPlay={() => {
                   if (playSnapshot) {
@@ -1313,6 +1495,13 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   if (isPlaying && !isPaused) setEntities(updated);
                 }}
                 onScriptLog={(msg, lvl) => appendLog(msg, lvl)}
+              />
+            ) : centerView === 'ui' ? (
+              <UiBuilderPanel
+                elements={gameUI}
+                projectName={project.name}
+                onChangeElements={setGameUI}
+                onTogglePlay={handleTogglePlay}
               />
             ) : centerView === 'animator' ? (
               <AnimatorStateGraph
@@ -1353,20 +1542,42 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Gaveta Inferior Minimalista (controlada pelos ícones laterais) */}
+          {/* Gaveta Inferior Integrada com Abas Rápidas */}
           {drawerOpen && (
-            <div className="h-[235px] flex flex-col bg-[#11141B] border-t border-white/[0.08] shrink-0">
-              <div className="h-8 flex items-center justify-between px-3 border-b border-white/[0.08]">
-                <span className="font-display text-xs font-semibold text-slate-200">
-                  {drawerLabels[bottomTab]}
-                </span>
-                <div className="flex items-center gap-2">
+            <div className="h-[240px] flex flex-col bg-[#11141B] border-t border-white/[0.08] shrink-0">
+              <div className="h-9 flex items-center justify-between gap-2 px-3 bg-[#161A23] border-b border-white/[0.08]">
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {(
+                    [
+                      { id: 'timeline', label: 'Timeline' },
+                      { id: 'assets', label: 'Assets' },
+                      { id: 'input', label: 'Controles' },
+                      { id: 'console', label: 'Console' },
+                      { id: 'shader', label: 'Shader' },
+                      { id: 'rdg', label: 'RDG' },
+                      { id: 'mcp', label: 'IA / CLI / MCP / Tripo 3D' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setBottomTab(t.id)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        bottomTab === t.id
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
                   {bottomTab === 'console' && (
                     <>
                       <select
                         value={logFilter}
                         onChange={(e) => setLogFilter(e.target.value as typeof logFilter)}
-                        className="bg-[#0B0D11] border border-white/10 rounded px-1.5 py-0.5 text-[11px] text-slate-300"
+                        className="bg-[#090B0F] border border-white/10 rounded px-1.5 py-0.5 text-[11px] text-slate-300"
                       >
                         <option value="All">Todos</option>
                         <option value="Info">Info</option>
@@ -1381,7 +1592,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   <button
                     onClick={() => setDrawerOpen(false)}
                     title="Minimizar gaveta"
-                    className="p-1 text-slate-400 hover:text-white"
+                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.06]"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1722,7 +1933,13 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   <div className="flex flex-col h-full gap-2">
                     <div className="flex items-center justify-between gap-2">
                       <button
-                        onClick={handleValidateShader}
+                        onClick={() => {
+                          if (!shaderSrc.includes('VS(') || !shaderSrc.includes('PS(')) {
+                            setShaderStatus({ ok: false, msg: 'Erro (X3501): VS() e PS() obrigatórios.' });
+                          } else {
+                            setShaderStatus({ ok: true, msg: 'HLSL compilado (vs_5_0 / ps_5_0).' });
+                          }
+                        }}
                         className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium"
                       >
                         Validar HLSL
@@ -1740,33 +1957,34 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   </div>
                 )}
 
-                {bottomTab === 'rdg' && (
-                  <div className="font-mono space-y-1 text-slate-300">
-                    <div>01. ShadowDepthPass · SceneMeshes → ShadowMap_D32</div>
-                    <div>02. HiZ_OcclusionPass · PrevDepth → HiZ_Pyramid</div>
-                    <div>03. OpaqueForwardPass · ShadowMap + AlbedoTex → ViewportColor</div>
-                    <div>04. ImGuiCompositePass · ViewportColor → BackBuffer</div>
-                  </div>
-                )}
+                {bottomTab === 'rdg' && (() => {
+                  const audioStats = kodaAudioRuntime.getTelemetry();
+                  return (
+                    <div className="font-mono space-y-1.5 text-slate-300 tabular-nums">
+                      <div className="text-blue-400">
+                        Core C++20: SoA Entities ({entities.length}) · Fixed Step 60Hz (16.67ms) · RHI ({stats.backendLabel ?? 'WebGL2'})
+                      </div>
+                      <div className="text-emerald-400">
+                        AudioEngine: {audioStats.sampleRate}Hz · Latência {audioStats.latencyMs}ms · SFX Pool ({audioStats.preloadedClips}) · Vozes Ativas: {audioStats.activeVoices}
+                      </div>
+                      <div>01. FrustumCullingPass · InstanceBatchSoA → VisibleDrawList</div>
+                      <div>02. ShadowDepthPass · SceneMeshes → ShadowMap_D32</div>
+                      <div>03. OpaqueForwardPass · BindlessHeap + AlbedoTex → ViewportColor</div>
+                      <div>04. ImGuiCompositePass · ViewportColor → BackBuffer</div>
+                    </div>
+                  );
+                })()}
 
                 {bottomTab === 'mcp' && (
-                  <div className="flex flex-col h-full gap-2">
-                    <form onSubmit={handleRunMCP} className="flex gap-2">
-                      <input
-                        value={mcpInput}
-                        onChange={(e) => setMcpInput(e.target.value)}
-                        className="flex-1 bg-[#0B0D11] border border-white/10 rounded px-2.5 py-1 font-mono text-slate-200"
-                      />
-                      <button type="submit" className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium">
-                        Executar
-                      </button>
-                    </form>
-                    <div className="flex-1 overflow-y-auto font-mono text-slate-300 space-y-1">
-                      {mcpLog.map((line, i) => (
-                        <div key={i}>{line}</div>
-                      ))}
-                    </div>
-                  </div>
+                  <AiStudioDrawer
+                    projectName={project.name}
+                    mode={project.mode}
+                    entities={entities}
+                    bridgeConnected={bridgeConnected}
+                    onApplyActions={handleApplyEngineActions}
+                    onImportTripoGlb={handleImportTripoGlb}
+                    onLog={appendLog}
+                  />
                 )}
               </div>
             </div>
@@ -1804,34 +2022,45 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   </label>
                 </div>
 
-                {/* Transform */}
+                {/* Transform com indicadores de eixo X / Y / Z */}
                 <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
                   <p className="font-display font-semibold text-slate-200">Transform</p>
                   {(['position', 'rotation', 'scale'] as const).map((prop) => {
                     const label = prop === 'position' ? 'Pos' : prop === 'rotation' ? 'Rot' : 'Esc';
                     const vec = selectedEntity[prop];
                     return (
-                      <div key={prop} className="grid grid-cols-[32px_1fr_1fr_1fr] items-center gap-1">
+                      <div key={prop} className="grid grid-cols-[30px_1fr_1fr_1fr] items-center gap-1">
                         <span className="text-[11px] text-slate-400">{label}</span>
-                        {(['x', 'y', 'z'] as const).map((axis) => (
-                          <input
-                            key={axis}
-                            type="number"
-                            step={prop === 'rotation' ? 5 : 0.1}
-                            value={Number(vec[axis].toFixed(2))}
-                            onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const nextVec = { ...selectedEntity[prop], [axis]: val };
-                              handleTransformEntity(
-                                selectedEntity.id,
-                                prop === 'position' ? nextVec : selectedEntity.position,
-                                prop === 'rotation' ? nextVec : selectedEntity.rotation,
-                                prop === 'scale' ? nextVec : selectedEntity.scale
-                              );
-                            }}
-                            className="w-full bg-[#0B0D11] border border-white/10 rounded px-1.5 py-1 font-mono text-[11px] text-slate-200 tabular-nums"
-                          />
-                        ))}
+                        {(['x', 'y', 'z'] as const).map((axis) => {
+                          const axisColor =
+                            axis === 'x' ? 'text-red-400' : axis === 'y' ? 'text-emerald-400' : 'text-blue-400';
+                          return (
+                            <div
+                              key={axis}
+                              className="flex items-center bg-[#090B0F] border border-white/10 rounded overflow-hidden focus-within:border-blue-500"
+                            >
+                              <span className={`pl-1.5 pr-1 font-mono text-[10px] font-semibold uppercase select-none ${axisColor}`}>
+                                {axis}
+                              </span>
+                              <input
+                                type="number"
+                                step={prop === 'rotation' ? 5 : 0.1}
+                                value={Number(vec[axis].toFixed(2))}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  const nextVec = { ...selectedEntity[prop], [axis]: val };
+                                  handleTransformEntity(
+                                    selectedEntity.id,
+                                    prop === 'position' ? nextVec : selectedEntity.position,
+                                    prop === 'rotation' ? nextVec : selectedEntity.rotation,
+                                    prop === 'scale' ? nextVec : selectedEntity.scale
+                                  );
+                                }}
+                                className="w-full bg-transparent pr-1 py-1 font-mono text-[11px] text-slate-200 tabular-nums focus:outline-none"
+                              />
+                            </div>
+                          );
+                        })}
                       </div>
                     );
                   })}
@@ -2318,14 +2547,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Ossos / Rig */}
+                {/* Ossos / Rig (Modo Pose estilo Blender) */}
                 {(selectedEntity.boneNames.length > 0 ||
                   selectedEntity.kind === 'Rig3D' ||
                   selectedEntity.kind === 'Rig2D') && (
                   <div className="space-y-2 pt-2 border-t border-white/[0.08]">
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 font-display font-semibold text-slate-200">
-                        <Bone className="w-3.5 h-3.5 text-amber-400" /> Ossos / Animator
+                        <Bone className="w-3.5 h-3.5 text-amber-400" /> Ossos (Pose Blender)
                       </span>
                       <label className="flex items-center gap-1 text-[11px] text-slate-400">
                         <input
@@ -2350,23 +2579,44 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       }}
                       className="w-full bg-[#0B0D11] border border-white/10 rounded px-2 py-1 text-slate-200 font-mono"
                     >
-                      <option value="__root__">Objeto Raiz</option>
+                      <option value="__root__">Objeto Raiz (clique numa esfera do osso na cena)</option>
                       {selectedEntity.boneNames.map((b) => (
                         <option key={b} value={b}>Osso: {b}</option>
                       ))}
                     </select>
 
+                    {/* Controles rápidos estilo Blender Pose Mode */}
+                    <div className="grid grid-cols-2 gap-1 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={handleMirrorRigPose}
+                        className="px-2 py-1 rounded bg-[#0B0D11] hover:bg-white/10 border border-white/10 text-slate-200"
+                        title="Espelhar ossos do lado esquerdo (L) para o direito (R)"
+                      >
+                        Espelhar L → R
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetRigPose}
+                        className="px-2 py-1 rounded bg-[#0B0D11] hover:bg-red-500/15 border border-white/10 text-slate-300"
+                      >
+                        Resetar Pose
+                      </button>
+                    </div>
+
                     {selectedBoneName && selectedBoneTransform && (
                       <div className="p-2 rounded bg-[#0B0D11] border border-white/10 space-y-1">
-                        {(['position', 'rotation'] as const).map((prop) => {
+                        {(['position', 'rotation', 'scale'] as const).map((prop) => {
                           const vec =
                             prop === 'position'
                               ? selectedBoneTransform.position ?? { x: 0, y: 0, z: 0 }
+                              : prop === 'scale'
+                              ? selectedBoneTransform.scale ?? { x: 1, y: 1, z: 1 }
                               : selectedBoneTransform.rotation;
                           return (
                             <div key={prop} className="grid grid-cols-[32px_1fr_1fr_1fr] items-center gap-1">
                               <span className="text-[11px] text-slate-400">
-                                {prop === 'position' ? 'Pos' : 'Rot'}
+                                {prop === 'position' ? 'Pos' : prop === 'scale' ? 'Esc' : 'Rot'}
                               </span>
                               {(['x', 'y', 'z'] as const).map((axis) => (
                                 <input
@@ -2376,15 +2626,16 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                                   value={Number(vec[axis].toFixed(2))}
                                   onChange={(e) => {
                                     const val = parseFloat(e.target.value) || 0;
-                                    const nextPos =
-                                      prop === 'position'
-                                        ? { ...(selectedBoneTransform.position ?? { x: 0, y: 0, z: 0 }), [axis]: val }
-                                        : selectedBoneTransform.position ?? { x: 0, y: 0, z: 0 };
-                                    const nextRot =
-                                      prop === 'rotation'
-                                        ? { ...selectedBoneTransform.rotation, [axis]: val }
-                                        : selectedBoneTransform.rotation;
-                                    handleBoneTransform(selectedEntity.id, selectedBoneName, nextPos, nextRot);
+                                    const curPos = selectedBoneTransform.position ?? { x: 0, y: 0, z: 0 };
+                                    const curRot = selectedBoneTransform.rotation;
+                                    const curScale = selectedBoneTransform.scale ?? { x: 1, y: 1, z: 1 };
+                                    handleBoneTransform(
+                                      selectedEntity.id,
+                                      selectedBoneName,
+                                      prop === 'position' ? { ...curPos, [axis]: val } : curPos,
+                                      prop === 'rotation' ? { ...curRot, [axis]: val } : curRot,
+                                      prop === 'scale' ? { ...curScale, [axis]: val } : curScale
+                                    );
                                   }}
                                   className="w-full bg-[#12151C] border border-white/10 rounded px-1 py-0.5 font-mono text-[11px] text-slate-200 tabular-nums"
                                 />
@@ -2394,6 +2645,69 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                         })}
                       </div>
                     )}
+
+                    {/* Salvar / Carregar Poses + Rodar no Play */}
+                    <div className="flex gap-1">
+                      <input
+                        value={poseNameDraft}
+                        onChange={(e) => setPoseNameDraft(e.target.value)}
+                        placeholder="Nome da pose..."
+                        className="flex-1 min-w-0 bg-[#0B0D11] border border-white/10 rounded px-2 py-1 text-[11px] text-slate-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveBonePose}
+                        className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] whitespace-nowrap"
+                      >
+                        Salvar Pose
+                      </button>
+                    </div>
+
+                    {selectedEntity.savedPoses && selectedEntity.savedPoses.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {selectedEntity.savedPoses.map((pose) => (
+                          <button
+                            key={pose.id}
+                            type="button"
+                            onClick={() => handleLoadBonePose(pose)}
+                            className="px-2 py-0.5 rounded bg-[#0B0D11] border border-white/15 hover:border-amber-400 text-[10px] text-slate-200"
+                          >
+                            {pose.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                      <label className="flex items-center gap-1.5 text-emerald-300">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedEntity.playClipOnStart)}
+                          onChange={(e) =>
+                            updateSelected((ent) => ({
+                              ...ent,
+                              playClipOnStart: e.target.checked,
+                              animator: {
+                                ...ent.animator,
+                                enabled: true,
+                                useKeyframes: e.target.checked ? true : ent.animator.useKeyframes,
+                              },
+                            }))
+                          }
+                        />
+                        Rodar Clipe ao dar Play
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBottomTab('timeline');
+                          setDrawerOpen(true);
+                        }}
+                        className="text-blue-400 hover:text-blue-300"
+                      >
+                        Timeline
+                      </button>
+                    </div>
 
                     {(selectedEntity.kind === 'Rig3D' ||
                       selectedEntity.kind === 'Rig2D' ||
@@ -2601,14 +2915,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Seção Retrátil: Material & Textura */}
+                {/* Seção Retrátil: Material PBR, Texturas & Efeitos 3D */}
                 {selectedEntity.kind !== 'PointLight' && selectedEntity.kind !== 'Sprite2D' && (
                   <div className="pt-2 border-t border-white/[0.08]">
                     <button
                       onClick={() => setOpenMaterialSec((v) => !v)}
                       className="w-full flex items-center justify-between font-display font-semibold text-slate-200 py-0.5"
                     >
-                      <span>Material & Textura</span>
+                      <span>Material PBR & Efeitos 3D</span>
                       {openMaterialSec ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                     </button>
                     {openMaterialSec && (
@@ -2660,6 +2974,30 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                             className="h-7 w-full bg-[#0B0D11] border border-white/10 rounded cursor-pointer"
                           />
                         </div>
+
+                        <div className="flex flex-wrap gap-3 text-[11px] text-slate-300">
+                          <label className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedEntity.usePbrMaterial)}
+                              onChange={(e) =>
+                                updateSelected((ent) => ({ ...ent, usePbrMaterial: e.target.checked }))
+                              }
+                            />
+                            PBR Standard
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedEntity.doubleSided)}
+                              onChange={(e) =>
+                                updateSelected((ent) => ({ ...ent, doubleSided: e.target.checked }))
+                              }
+                            />
+                            Double-Sided
+                          </label>
+                        </div>
+
                         <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-400">
                           <label className="flex flex-col gap-0.5">
                             Metálico ({selectedEntity.metallic.toFixed(2)})
@@ -2670,7 +3008,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                               step={0.05}
                               value={selectedEntity.metallic}
                               onChange={(e) =>
-                                updateSelected((ent) => ({ ...ent, metallic: parseFloat(e.target.value) }))
+                                updateSelected((ent) => ({
+                                  ...ent,
+                                  usePbrMaterial: true,
+                                  metallic: parseFloat(e.target.value),
+                                }))
                               }
                             />
                           </label>
@@ -2683,10 +3025,122 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                               step={0.05}
                               value={selectedEntity.roughness}
                               onChange={(e) =>
-                                updateSelected((ent) => ({ ...ent, roughness: parseFloat(e.target.value) }))
+                                updateSelected((ent) => ({
+                                  ...ent,
+                                  usePbrMaterial: true,
+                                  roughness: parseFloat(e.target.value),
+                                }))
                               }
                             />
                           </label>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-400">
+                          <label className="flex flex-col gap-0.5">
+                            Efeito 3D (Unity/Godot)
+                            <select
+                              value={selectedEntity.effectPreset ?? 'None'}
+                              onChange={(e) =>
+                                updateSelected((ent) => ({
+                                  ...ent,
+                                  usePbrMaterial: e.target.value !== 'None' ? true : ent.usePbrMaterial,
+                                  effectPreset: e.target.value as EffectPreset,
+                                }))
+                              }
+                              className="bg-[#0B0D11] border border-white/10 rounded px-1.5 py-1 text-slate-200"
+                            >
+                              <option value="None">Nenhum</option>
+                              <option value="EmissiveGlow">Emissive Glow</option>
+                              <option value="RimHolo">Rim Holograma</option>
+                              <option value="PulseAura">Aura Pulsante</option>
+                              <option value="TrailSparks">Partículas Orbit</option>
+                              <option value="OutlineToon">Outline Toon</option>
+                            </select>
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            Cor Emissiva & Intens.
+                            <div className="flex gap-1">
+                              <input
+                                type="color"
+                                value={selectedEntity.emissiveColor ?? selectedEntity.color}
+                                onChange={(e) =>
+                                  updateSelected((ent) => ({
+                                    ...ent,
+                                    usePbrMaterial: true,
+                                    emissiveColor: e.target.value,
+                                  }))
+                                }
+                                className="h-7 w-10 bg-[#0B0D11] border border-white/10 rounded cursor-pointer"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                max={5}
+                                step={0.1}
+                                value={selectedEntity.emissiveIntensity ?? 0}
+                                onChange={(e) =>
+                                  updateSelected((ent) => ({
+                                    ...ent,
+                                    usePbrMaterial: true,
+                                    emissiveIntensity: parseFloat(e.target.value) || 0,
+                                  }))
+                                }
+                                className="w-full bg-[#0B0D11] border border-white/10 rounded px-1.5 py-1 font-mono text-slate-200"
+                              />
+                            </div>
+                          </label>
+                        </div>
+
+                        <label className="flex flex-col gap-0.5 text-[11px] text-slate-400">
+                          Opacidade ({(selectedEntity.opacity ?? 1).toFixed(2)})
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={1}
+                            step={0.05}
+                            value={selectedEntity.opacity ?? 1}
+                            onChange={(e) =>
+                              updateSelected((ent) => ({
+                                ...ent,
+                                usePbrMaterial: true,
+                                opacity: parseFloat(e.target.value),
+                              }))
+                            }
+                          />
+                        </label>
+
+                        {/* Mapas PBR (Albedo, Normal, Roughness, Metallic, Emissive, AO) */}
+                        <div className="grid grid-cols-3 gap-1 pt-1">
+                          {(
+                            [
+                              { slot: 'customTextureUrl', label: 'Albedo' },
+                              { slot: 'normalMapUrl', label: 'Normal' },
+                              { slot: 'roughnessMapUrl', label: 'Roughness' },
+                              { slot: 'metallicMapUrl', label: 'Metallic' },
+                              { slot: 'emissiveMapUrl', label: 'Emissive' },
+                              { slot: 'aoMapUrl', label: 'AO Map' },
+                            ] as const
+                          ).map((m) => {
+                            const active = Boolean(selectedEntity[m.slot]);
+                            return (
+                              <button
+                                key={m.slot}
+                                type="button"
+                                onClick={() => {
+                                  setPbrSlotTarget(m.slot);
+                                  pbrMapInputRef.current?.click();
+                                }}
+                                className={`px-1.5 py-1 rounded border text-[10px] truncate ${
+                                  active
+                                    ? 'bg-emerald-600/20 border-emerald-500/40 text-emerald-200'
+                                    : 'bg-[#0B0D11] border-white/10 text-slate-300 hover:border-blue-400'
+                                }`}
+                                title={`Carregar textura ${m.label}`}
+                              >
+                                {active ? `✓ ${m.label}` : `+ ${m.label}`}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}

@@ -1,8 +1,10 @@
-# Toolchain Android (.apk) - Vinculacao de .so pre-compilado + Gradle
+# Toolchain Android NDK (.so + Gradle + Kotlin JNI)
 set(CMAKE_SYSTEM_NAME Android)
 set(CMAKE_ANDROID_ARCH_ABI arm64-v8a)
-set(CMAKE_ANDROID_API 26)
+set(CMAKE_ANDROID_API 28)
 set(CMAKE_ANDROID_STL_TYPE c++_shared)
 
-set(KODA_RHI_BACKEND "Vulkan" CACHE STRING "Backend Vulkan Android")
-set(KODA_SCRIPT_RUNTIME "Kotlin_JNI" CACHE STRING "Runtime Kotlin via JNI em lote")
+set(KODA_ENABLE_EDITOR OFF CACHE BOOL "Desabilitar Editor ImGui no Runtime Android" FORCE)
+set(KODA_RHI_BACKEND "Vulkan" CACHE STRING "Backend grafico Android (Vulkan ou OpenGLES32)")
+set(KODA_USE_AAUDIO ON CACHE BOOL "Habilitar AAudio baixa latencia")
+set(KODA_SCRIPT_RUNTIME "Kotlin_JNI" CACHE STRING "Integracao SurfaceView + JNI")

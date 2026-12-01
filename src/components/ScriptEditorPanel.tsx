@@ -101,15 +101,15 @@ export const ScriptEditorPanel: React.FC<ScriptEditorPanelProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#0D1016] text-xs min-h-0">
+    <div className="w-full h-full flex flex-col bg-[#090B0F] text-xs min-h-0">
       {/* Barra Superior Limpa com Botões para Escolher Cada Janela */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#131720] border-b border-white/10 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#161A23] border-b border-white/[0.08] shrink-0">
         {/* Esquerda: Seletor rápido de Script + Status */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <select
             value={activeScript?.id ?? ''}
             onChange={(e) => onSelectScript(e.target.value)}
-            className="bg-[#0B0D11] border border-white/10 rounded px-2.5 py-1 font-mono text-xs text-white max-w-[190px]"
+            className="bg-[#090B0F] border border-white/10 rounded-md px-2.5 py-1 font-mono text-xs text-white max-w-[190px]"
           >
             {scripts.map((scr) => (
               <option key={scr.id} value={scr.id}>
@@ -131,7 +131,7 @@ export const ScriptEditorPanel: React.FC<ScriptEditorPanelProps> = ({
         </div>
 
         {/* Centro: Botões para Escolher Cada Sub-Janela */}
-        <div className="flex items-center gap-1 bg-[#0B0D11] border border-white/10 rounded-md p-0.5">
+        <div className="flex items-center gap-1 bg-[#090B0F] border border-white/[0.08] rounded-md p-0.5">
           {(
             [
               { id: 'code', label: 'Código', icon: Code2 },
@@ -143,10 +143,10 @@ export const ScriptEditorPanel: React.FC<ScriptEditorPanelProps> = ({
             <button
               key={id}
               onClick={() => setActiveSubWindow(id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                 activeSubWindow === id
                   ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -159,14 +159,14 @@ export const ScriptEditorPanel: React.FC<ScriptEditorPanelProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={onTogglePlay}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-medium whitespace-nowrap shrink-0 ${
               isPlaying
                 ? 'bg-red-500/20 border border-red-500/40 text-red-300'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-blue-600 hover:bg-blue-500 text-white'
             }`}
           >
             {isPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-            {isPlaying ? 'Stop' : 'Testar'}
+            {isPlaying ? 'Parar' : 'Testar'}
           </button>
         </div>
       </div>

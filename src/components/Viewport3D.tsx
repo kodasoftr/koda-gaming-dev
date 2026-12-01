@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   Camera as CameraIcon,
   Crosshair,
@@ -15,6 +14,7 @@ import {
   PackageOpen,
   RotateCcw,
   SplitSquareHorizontal,
+  Square,
   Swords,
   ArrowUp,
 } from 'lucide-react';
@@ -31,8 +31,10 @@ import {
   compileUnityScript,
   type CompiledScriptFn,
 } from '../utils/scriptRuntime';
+import { kodaAudioRuntime } from '../utils/audioRuntime';
 import {
   applyHumanoidPose,
+  blendAndApplyHumanoidPose,
   buildHumanoidVisual,
   buildSpawnerCrateVisual,
   evaluateRealisticHumanoidPose,
@@ -58,6 +60,7 @@ import {
   type AnimatorTransition,
   type EngineEntity,
   type EngineInputSettings,
+  type GameUIElement,
   type GizmoMode,
   type GizmoSpace,
   type MeshPrimitive,
@@ -72,10 +75,12 @@ interface Viewport3DProps {
   scripts: ScriptAsset[];
   parsedModels: Record<string, ParsedModelResult>;
   transitions?: AnimatorTransition[];
+  gameUI?: GameUIElement[];
   selectedId: number | null;
   onSelectEntity: (id: number | null) => void;
+  onSelectBone?: (entityId: number, boneName: string | null) => void;
   onTransformEntity: (id: number, pos: Vec3, rot: Vec3, scale: Vec3) => void;
-  onBoneTransform: (id: number, boneName: string, pos: Vec3, rot: Vec3) => void;
+  onBoneTransform: (id: number, boneName: string, pos: Vec3, rot: Vec3, scale?: Vec3) => void;
   isPlaying: boolean;
   isPaused: boolean;
   clipPreviewPlaying: boolean;
@@ -90,6 +95,8 @@ interface Viewport3DProps {
   inputSettings?: EngineInputSettings;
   isMaximized?: boolean;
   onToggleMaximize?: () => void;
+  onStopPlay?: () => void;
+  onTogglePause?: () => void;
   onUpdateInputSettings?: (next: EngineInputSettings) => void;
   onRestartPlay?: () => void;
   onStatsUpdate: (stats: { fps: number; drawCalls: number; triangles: number; backendLabel?: string }) => void;
@@ -122,6 +129,8 @@ interface GameHudState {
   lastHitEnemy: { name: string; hp: number; maxHp: number } | null;
   lockedTargetName: string | null;
   lastMoveLabel: string | null;
+  comboCount: number;
+  overdriveSec: number;
   monitorCameraName: string | null;
   activeMainCamName: string | null;
 }
@@ -223,13 +232,13 @@ function createDefaultSpriteTexture(): THREE.CanvasTexture {
 function createPrimitiveGeometry(primitive: MeshPrimitive): THREE.BufferGeometry {
   switch (primitive) {
     case 'Sphere':
-      return new THREE.SphereGeometry(0.5, 24, 16);
+      return new THREE.SphereGeometry(0.5, 14, 10);
     case 'Plane':
       return new THREE.BoxGeometry(1, 0.04, 1);
     case 'Cylinder':
-      return new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
+      return new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
     case 'Cone':
-      return new THREE.ConeGeometry(0.5, 1, 24);
+      return new THREE.ConeGeometry(0.5, 1, 14);
     case 'Quad2D':
       return new THREE.PlaneGeometry(1, 1);
     case 'Cube':
@@ -246,15 +255,14 @@ function buildCameraGizmoVisual(entityId: number, color: string): THREE.Group {
     return o;
   };
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: 0.4, roughness: 0.35 });
-  const lensMat = new THREE.MeshStandardMaterial({ color: '#0F172A', metalness: 0.8, roughness: 0.2 });
+  const bodyMat = new THREE.MeshLambertMaterial({ color });
+  const lensMat = new THREE.MeshLambertMaterial({ color: '#0F172A' });
 
   const body = tag(new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.44, 0.82), bodyMat));
-  const lens = tag(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.32, 16), lensMat));
+  const lens = tag(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.32, 10), lensMat));
   lens.rotation.x = Math.PI / 2;
   lens.position.set(0, 0, -0.52);
 
-  // Frustum wireframe apontando para -Z (frente padrão de câmera Three.js)
   const frustumPts = [
     new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(-0.9, 0.55, -2.2),
     new THREE.Vector3(0, 0, -0.5), new THREE.Vector3(0.9, 0.55, -2.2),
@@ -277,10 +285,18 @@ function buildCameraGizmoVisual(entityId: number, color: string): THREE.Group {
   return grp;
 }
 
+const sharedLegMat = new THREE.MeshLambertMaterial({ color: '#1E1B4B' });
+const sharedSpiderEyeMat = new THREE.MeshBasicMaterial({ color: '#EF4444' });
+const sharedSpiderUpperGeo = new THREE.BoxGeometry(0.45, 0.07, 0.07);
+const sharedSpiderLowerGeo = new THREE.BoxGeometry(0.07, 0.45, 0.07);
+const sharedSpiderAbdomenGeo = new THREE.SphereGeometry(0.42, 10, 8);
+const sharedSpiderHeadGeo = new THREE.SphereGeometry(0.27, 8, 6);
+const sharedSpiderEyeGeo = new THREE.SphereGeometry(0.045, 5, 4);
+
 function buildSpiderVisual(entityId: number, color: string): {
   root: THREE.Group;
   legs: THREE.Group[];
-  bodyMat: THREE.MeshStandardMaterial;
+  bodyMat: THREE.MeshLambertMaterial;
 } {
   const root = new THREE.Group();
   root.userData.entityId = entityId;
@@ -288,19 +304,17 @@ function buildSpiderVisual(entityId: number, color: string): {
     o.userData.entityId = entityId;
     return o;
   };
-  const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: 0.25, roughness: 0.4 });
-  const legMat = new THREE.MeshStandardMaterial({ color: '#1E1B4B', metalness: 0.2, roughness: 0.5 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#EF4444' });
+  const bodyMat = new THREE.MeshLambertMaterial({ color });
 
-  const abdomen = tag(new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), bodyMat));
+  const abdomen = tag(new THREE.Mesh(sharedSpiderAbdomenGeo, bodyMat));
   abdomen.scale.set(1.0, 0.78, 1.25);
   abdomen.position.set(0, 0.42, -0.28);
 
-  const head = tag(new THREE.Mesh(new THREE.SphereGeometry(0.27, 14, 10), bodyMat));
+  const head = tag(new THREE.Mesh(sharedSpiderHeadGeo, bodyMat));
   head.position.set(0, 0.36, 0.28);
 
   for (const ex of [-0.12, -0.04, 0.04, 0.12]) {
-    const eye = tag(new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeMat));
+    const eye = tag(new THREE.Mesh(sharedSpiderEyeGeo, sharedSpiderEyeMat));
     eye.position.set(ex, 0.42, 0.5);
     root.add(eye);
   }
@@ -310,10 +324,10 @@ function buildSpiderVisual(entityId: number, color: string): {
     for (let i = 0; i < 4; i++) {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.22, 0.32, 0.24 - i * 0.2);
-      const upper = tag(new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.07, 0.07), legMat));
+      const upper = tag(new THREE.Mesh(sharedSpiderUpperGeo, sharedLegMat));
       upper.position.set(side * 0.22, 0.12, 0);
       upper.rotation.z = side * 0.45;
-      const lower = tag(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.45, 0.07), legMat));
+      const lower = tag(new THREE.Mesh(sharedSpiderLowerGeo, sharedLegMat));
       lower.position.set(side * 0.45, -0.1, 0);
       lower.rotation.z = -side * 0.28;
       pivot.add(upper, lower);
@@ -325,9 +339,17 @@ function buildSpiderVisual(entityId: number, color: string): {
   return { root, legs, bodyMat };
 }
 
+const sharedChromeMat = new THREE.MeshLambertMaterial({ color: '#E2E8F0' });
+const sharedStripeMat = new THREE.MeshBasicMaterial({ color: '#FACC15' });
+const sharedCanBodyGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.95, 12);
+const sharedCanRimTopGeo = new THREE.CylinderGeometry(0.42, 0.47, 0.1, 12);
+const sharedCanRimBotGeo = new THREE.CylinderGeometry(0.47, 0.42, 0.1, 12);
+const sharedCanStripeGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.22, 12);
+const sharedCanBoltGeo = new THREE.BoxGeometry(0.24, 0.42, 0.98);
+
 function buildSpinningCanVisual(entityId: number, color: string): {
   root: THREE.Group;
-  bodyMat: THREE.MeshStandardMaterial;
+  bodyMat: THREE.MeshLambertMaterial;
 } {
   const root = new THREE.Group();
   root.userData.entityId = entityId;
@@ -335,29 +357,31 @@ function buildSpinningCanVisual(entityId: number, color: string): {
     o.userData.entityId = entityId;
     return o;
   };
-  const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: 0.78, roughness: 0.2 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: '#E2E8F0', metalness: 0.9, roughness: 0.15 });
-  const stripeMat = new THREE.MeshStandardMaterial({
-    color: '#FACC15',
-    emissive: '#CA8A04',
-    emissiveIntensity: 0.35,
-  });
+  const bodyMat = new THREE.MeshLambertMaterial({ color });
 
-  const canBody = tag(new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.95, 22), bodyMat));
-  const rimTop = tag(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.47, 0.1, 22), chromeMat));
+  const canBody = tag(new THREE.Mesh(sharedCanBodyGeo, bodyMat));
+  const rimTop = tag(new THREE.Mesh(sharedCanRimTopGeo, sharedChromeMat));
   rimTop.position.y = 0.5;
-  const rimBot = tag(new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.42, 0.1, 22), chromeMat));
+  const rimBot = tag(new THREE.Mesh(sharedCanRimBotGeo, sharedChromeMat));
   rimBot.position.y = -0.5;
-  const stripe = tag(new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.22, 22), stripeMat));
-  const bolt = tag(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.98), stripeMat));
+  const stripe = tag(new THREE.Mesh(sharedCanStripeGeo, sharedStripeMat));
+  const bolt = tag(new THREE.Mesh(sharedCanBoltGeo, sharedStripeMat));
 
   root.add(canBody, rimTop, rimBot, stripe, bolt);
   return { root, bodyMat };
 }
 
+const sharedRoofMat = new THREE.MeshLambertMaterial({ color: '#1E293B' });
+const sharedDoorMat = new THREE.MeshLambertMaterial({ color: '#451A03' });
+const sharedWinMat = new THREE.MeshBasicMaterial({ color: '#FDE047' });
+const sharedHouseWallGeo = new THREE.BoxGeometry(1, 0.72, 1);
+const sharedHouseRoofGeo = new THREE.ConeGeometry(0.76, 0.36, 4);
+const sharedHouseDoorGeo = new THREE.BoxGeometry(0.2, 0.34, 0.04);
+const sharedHouseWinGeo = new THREE.BoxGeometry(0.18, 0.18, 0.04);
+
 function buildHouseVisual(entityId: number, color: string): {
   root: THREE.Group;
-  wallMat: THREE.MeshStandardMaterial;
+  wallMat: THREE.MeshLambertMaterial;
 } {
   const root = new THREE.Group();
   root.userData.entityId = entityId;
@@ -365,43 +389,43 @@ function buildHouseVisual(entityId: number, color: string): {
     o.userData.entityId = entityId;
     return o;
   };
-  const wallMat = new THREE.MeshStandardMaterial({ color, metalness: 0.08, roughness: 0.75 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#1E293B', metalness: 0.2, roughness: 0.65 });
-  const doorMat = new THREE.MeshStandardMaterial({ color: '#451A03', roughness: 0.7 });
-  const winMat = new THREE.MeshStandardMaterial({
-    color: '#FEF08A',
-    emissive: '#F59E0B',
-    emissiveIntensity: 0.65,
-  });
+  const wallMat = new THREE.MeshLambertMaterial({ color });
 
-  // Base normalizada (altura de y=0 até y=1.0) para que scale da entidade controle o tamanho real
-  const baseWall = tag(new THREE.Mesh(new THREE.BoxGeometry(1, 0.72, 1), wallMat));
+  const baseWall = tag(new THREE.Mesh(sharedHouseWallGeo, wallMat));
   baseWall.position.y = 0.36;
 
-  const roof = tag(new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.36, 4), roofMat));
+  const roof = tag(new THREE.Mesh(sharedHouseRoofGeo, sharedRoofMat));
   roof.rotation.y = Math.PI / 4;
   roof.position.y = 0.89;
 
-  const door = tag(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, 0.04), doorMat));
+  const door = tag(new THREE.Mesh(sharedHouseDoorGeo, sharedDoorMat));
   door.position.set(0, 0.17, 0.505);
 
-  const w1 = tag(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.04), winMat));
+  const w1 = tag(new THREE.Mesh(sharedHouseWinGeo, sharedWinMat));
   w1.position.set(-0.28, 0.46, 0.505);
-  const w2 = tag(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.04), winMat));
+  const w2 = tag(new THREE.Mesh(sharedHouseWinGeo, sharedWinMat));
   w2.position.set(0.28, 0.46, 0.505);
-  const w3 = tag(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.04), winMat));
+  const w3 = tag(new THREE.Mesh(sharedHouseWinGeo, sharedWinMat));
   w3.position.set(-0.28, 0.46, -0.505);
-  const w4 = tag(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.04), winMat));
+  const w4 = tag(new THREE.Mesh(sharedHouseWinGeo, sharedWinMat));
   w4.position.set(0.28, 0.46, -0.505);
 
   root.add(baseWall, roof, door, w1, w2, w3, w4);
   return { root, wallMat };
 }
 
+const sharedDroneDarkMat = new THREE.MeshLambertMaterial({ color: '#0F172A' });
+const sharedDroneEyeMat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
+const sharedDroneHullGeo = new THREE.SphereGeometry(0.36, 10, 8);
+const sharedDroneEyeGeo = new THREE.SphereGeometry(0.14, 7, 6);
+const sharedDroneArmGeo = new THREE.BoxGeometry(1.35, 0.08, 0.14);
+const sharedBladeAGeo = new THREE.BoxGeometry(0.56, 0.03, 0.08);
+const sharedBladeBGeo = new THREE.BoxGeometry(0.08, 0.03, 0.56);
+
 function buildDroneVisual(entityId: number, color: string): {
   root: THREE.Group;
   rotors: THREE.Object3D[];
-  bodyMat: THREE.MeshStandardMaterial;
+  bodyMat: THREE.MeshLambertMaterial;
 } {
   const root = new THREE.Group();
   root.userData.entityId = entityId;
@@ -409,24 +433,22 @@ function buildDroneVisual(entityId: number, color: string): {
     o.userData.entityId = entityId;
     return o;
   };
-  const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: 0.72, roughness: 0.24 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#0F172A', metalness: 0.6, roughness: 0.35 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
+  const bodyMat = new THREE.MeshLambertMaterial({ color });
 
-  const hull = tag(new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), bodyMat));
+  const hull = tag(new THREE.Mesh(sharedDroneHullGeo, bodyMat));
   hull.scale.set(1.2, 0.72, 1.0);
-  const eye = tag(new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), eyeMat));
+  const eye = tag(new THREE.Mesh(sharedDroneEyeGeo, sharedDroneEyeMat));
   eye.position.set(0, 0, 0.3);
 
-  const arm = tag(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 0.14), darkMat));
+  const arm = tag(new THREE.Mesh(sharedDroneArmGeo, sharedDroneDarkMat));
   arm.position.y = 0.12;
 
   const rotors: THREE.Object3D[] = [];
   for (const sx of [-0.62, 0.62]) {
     const bladeGroup = new THREE.Group();
     bladeGroup.position.set(sx, 0.2, 0);
-    const bladeA = tag(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.03, 0.08), darkMat));
-    const bladeB = tag(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.56), darkMat));
+    const bladeA = tag(new THREE.Mesh(sharedBladeAGeo, sharedDroneDarkMat));
+    const bladeB = tag(new THREE.Mesh(sharedBladeBGeo, sharedDroneDarkMat));
     bladeGroup.add(bladeA, bladeB);
     root.add(bladeGroup);
     rotors.push(bladeGroup);
@@ -521,8 +543,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   scripts,
   parsedModels,
   transitions = [],
+  gameUI = [],
   selectedId,
   onSelectEntity,
+  onSelectBone,
   onTransformEntity,
   onBoneTransform,
   isPlaying,
@@ -539,6 +563,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   inputSettings = DEFAULT_INPUT_SETTINGS,
   isMaximized = false,
   onToggleMaximize,
+  onStopPlay,
+  onTogglePause,
   onUpdateInputSettings,
   onRestartPlay,
   onStatsUpdate,
@@ -550,6 +576,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const [contextLost, setContextLost] = useState(false);
   const [followCam, setFollowCam] = useState(true);
   const [stickVisual, setStickVisual] = useState({ x: 0, y: 0 });
+  const [uiVisibilityOverrides, setUiVisibilityOverrides] = useState<Record<string, boolean>>({});
   const [hudState, setHudState] = useState<GameHudState>({
     p1Hp: 100,
     p1MaxHp: 100,
@@ -573,6 +600,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     lastHitEnemy: null,
     lockedTargetName: null,
     lastMoveLabel: null,
+    comboCount: 0,
+    overdriveSec: 0,
     monitorCameraName: null,
     activeMainCamName: null,
   });
@@ -638,6 +667,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
     >
   >(new Map());
+  const overdriveUntilRef = useRef<Map<number, number>>(new Map());
+  const moveHoldTimeRef = useRef<Map<number, number>>(new Map());
   const camYawMapRef = useRef<Map<number, number>>(new Map());
   const camPitchMapRef = useRef<Map<number, number>>(new Map());
   const smoothLookMapRef = useRef<Map<number, THREE.Vector3>>(new Map());
@@ -649,6 +680,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     coinsCollected: 0,
     koCount: 0,
     score: 0,
+    comboCount: 0,
+    comboExpiresAt: 0,
     won: false,
     gameOver: false,
     lastHitEnemy: null as { name: string; hp: number; maxHp: number } | null,
@@ -672,6 +705,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       comboIndexRef.current.clear();
       spawnerNextAtRef.current.clear();
       mobAiMapRef.current.clear();
+      overdriveUntilRef.current.clear();
+      moveHoldTimeRef.current.clear();
       nextSpawnedIdRef.current = 10000;
       camYawMapRef.current.clear();
       camPitchMapRef.current.clear();
@@ -695,6 +730,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         coinsCollected: 0,
         koCount: 0,
         score: 0,
+        comboCount: 0,
+        comboExpiresAt: 0,
         won: false,
         gameOver: false,
         lastHitEnemy: null,
@@ -715,6 +752,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         koCount: 0,
         coinsCollected: 0,
         score: 0,
+        comboCount: 0,
+        overdriveSec: 0,
         elapsed: 0,
         won: false,
         gameOver: false,
@@ -723,7 +762,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         lockedTargetName: null,
         lastMoveLabel: null,
       }));
+      setUiVisibilityOverrides({});
     } else if (!wasPlayingRef.current) {
+      setUiVisibilityOverrides({});
       // Captura snapshot APENAS na entrada do Play Mode (nunca sobrescreve durante simulação ao vivo!)
       wasPlayingRef.current = true;
       simDataRef.current = entities.map((e) => JSON.parse(JSON.stringify(e)));
@@ -735,7 +776,21 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const onKD = (ev: KeyboardEvent) => {
       const tag = (ev.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (playStateRef.current.isPlaying && ev.key === 'Tab') ev.preventDefault();
+      if (playStateRef.current.isPlaying) {
+        // Durante o Play, remove foco de botões da interface e bloqueia Space/Tab/Setas para que o teclado sirva 100% ao jogo
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl.tagName === 'BUTTON') {
+          activeEl.blur();
+        }
+        if (
+          ev.code === 'Space' ||
+          ev.key === ' ' ||
+          ev.key === 'Tab' ||
+          ev.key.startsWith('Arrow')
+        ) {
+          ev.preventDefault();
+        }
+      }
       const lower = ev.key.toLowerCase();
       keysDownRef.current.add(lower);
       if (ev.code === 'Space') keysDownRef.current.add('space');
@@ -776,11 +831,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       mouseStateRef.current.leftDown = false;
       mouseStateRef.current.rightDown = false;
     };
-    window.addEventListener('keydown', onKD);
+    window.addEventListener('keydown', onKD, true);
     window.addEventListener('keyup', onKU);
     window.addEventListener('blur', onBlur);
     return () => {
-      window.removeEventListener('keydown', onKD);
+      window.removeEventListener('keydown', onKD, true);
       window.removeEventListener('keyup', onKU);
       window.removeEventListener('blur', onBlur);
     };
@@ -794,6 +849,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   onTransformRef.current = onTransformEntity;
   const onBoneTransformRef = useRef(onBoneTransform);
   onBoneTransformRef.current = onBoneTransform;
+  const onSelectBoneRef = useRef(onSelectBone);
+  onSelectBoneRef.current = onSelectBone;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -836,7 +893,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       let renderer: UnifiedRenderer | null = null;
       let usingWebGPU = false;
       let activeBackendLabel = runtime.backendLabel;
-      let envRT: { texture: THREE.Texture; dispose: () => void } | null = null;
 
       // Suporte nativo WebGPU quando iniciado em navegador compatível com placa de vídeo
       if (runtime.origin === 'browser' && runtime.graphicsBackend === 'webgpu') {
@@ -844,7 +900,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           const ThreeWebGPU = await import('three/webgpu');
           if (disposed) return;
           const wgpu = new ThreeWebGPU.WebGPURenderer({
-            antialias: true,
+            antialias: false,
             powerPreference: 'high-performance',
           });
           await wgpu.init();
@@ -861,10 +917,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             if (info.reason === 'unknown') setContextLost(true);
           };
           renderer = wgpu as unknown as UnifiedRenderer;
-
-          const pmremWgpu = new ThreeWebGPU.PMREMGenerator(wgpu);
-          envRT = pmremWgpu.fromScene(new RoomEnvironment(), 0.04);
-          pmremWgpu.dispose();
         } catch {
           usingWebGPU = false;
           activeBackendLabel = isSoftwareGl ? 'WebGL2 SW' : 'WebGL2';
@@ -875,13 +927,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (!renderer) {
         try {
           const glRenderer = new THREE.WebGLRenderer({
-            antialias: !isSoftwareGl,
+            antialias: false,
             powerPreference: 'high-performance',
           });
           renderer = glRenderer as unknown as UnifiedRenderer;
-          const pmremGl = new THREE.PMREMGenerator(glRenderer);
-          envRT = pmremGl.fromScene(new RoomEnvironment(), 0.04);
-          pmremGl.dispose();
         } catch {
           setContextLost(true);
           return;
@@ -889,22 +938,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
 
       if (disposed) {
-        envRT?.dispose();
         renderer.dispose();
         return;
       }
 
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, runtime.maxPixelRatio));
+      renderer.setPixelRatio(isSoftwareGl ? 0.9 : Math.min(window.devicePixelRatio || 1, 1.25));
       renderer.autoClear = false;
       renderer.domElement.style.display = 'block';
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
       renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), false);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
-      renderer.shadowMap.enabled = !isSoftwareGl;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.shadowMap.enabled = false;
       container.appendChild(renderer.domElement);
 
       onScriptLogRef.current(
@@ -923,8 +969,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color('#0E1117');
-      scene.fog = new THREE.FogExp2('#0E1117', 0.01);
-      if (envRT) scene.environment = envRT.texture;
+      scene.fog = new THREE.Fog('#0E1117', 26, 72);
 
     const editorCamera = new THREE.PerspectiveCamera(
       45,
@@ -954,14 +999,30 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (!obj || selectedRef.current === null) return;
       const attachedBone = obj.userData.attachedBoneName as string | undefined;
       if (attachedBone) {
+        const rec = recordMap.get(selectedRef.current);
+        let restPos = { x: 0, y: 0, z: 0 };
+        if (rec?.humanoid) {
+          restPos = attachedBone === 'hips' ? { x: 0, y: 0.9, z: 0 } : rec.humanoid.boneRestPosMap[attachedBone] ?? restPos;
+        } else if (rec?.boneRestMap?.[attachedBone]) {
+          restPos = rec.boneRestMap[attachedBone].pos;
+        }
         onBoneTransformRef.current(
           selectedRef.current,
           attachedBone,
-          { x: Number(obj.position.x.toFixed(2)), y: Number(obj.position.y.toFixed(2)), z: Number(obj.position.z.toFixed(2)) },
+          {
+            x: Number((obj.position.x - restPos.x).toFixed(3)),
+            y: Number((obj.position.y - restPos.y).toFixed(3)),
+            z: Number((obj.position.z - restPos.z).toFixed(3)),
+          },
           {
             x: Number(THREE.MathUtils.radToDeg(obj.rotation.x).toFixed(1)),
             y: Number(THREE.MathUtils.radToDeg(obj.rotation.y).toFixed(1)),
             z: Number(THREE.MathUtils.radToDeg(obj.rotation.z).toFixed(1)),
+          },
+          {
+            x: Number(obj.scale.x.toFixed(2)),
+            y: Number(obj.scale.y.toFixed(2)),
+            z: Number(obj.scale.z.toFixed(2)),
           }
         );
       } else {
@@ -978,24 +1039,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
     });
 
-    // Iluminação 3 pontos + sombra suave
-    const ambientLight = new THREE.HemisphereLight('#B8CCF0', '#1B202C', ambientIntensity + 0.55);
+    // Iluminação estática ultra-leve (zero shadow map, zero luz dinâmica) para máximo FPS
+    const ambientLight = new THREE.HemisphereLight('#DCE8FF', '#283040', ambientIntensity + 1.05);
     scene.add(ambientLight);
-    const keyLight = new THREE.DirectionalLight('#FFF5E8', 1.85);
+    const keyLight = new THREE.DirectionalLight('#FFF7ED', 1.15);
     keyLight.position.set(lightDir.x * 16, lightDir.y * 18, lightDir.z * 16);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -28;
-    keyLight.shadow.camera.right = 28;
-    keyLight.shadow.camera.top = 24;
-    keyLight.shadow.camera.bottom = -24;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.castShadow = false;
     scene.add(keyLight);
-    scene.add(keyLight.target);
-    const rimLight = new THREE.DirectionalLight('#60A5FA', 0.9);
-    rimLight.position.set(-10, 8, -12);
-    scene.add(rimLight);
 
     const gridHelper = new THREE.GridHelper(36, 36, '#334155', '#1E2430');
     scene.add(gridHelper);
@@ -1124,6 +1174,24 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       return null;
     };
 
+    const getPbrMapTexture = (url?: string, isLinear = false): THREE.Texture | null => {
+      if (!url) return null;
+      const cacheKey = `${isLinear ? 'lin' : 'srgb'}_${url}`;
+      let tex = textureCache.get(cacheKey);
+      if (!tex) {
+        tex = texLoader.load(url);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.colorSpace = isLinear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+        textureCache.set(cacheKey, tex);
+      }
+      return tex;
+    };
+
+    const sharedBoneJointGeo = new THREE.SphereGeometry(0.068, 8, 6);
+    const sharedFxRingGeo = new THREE.TorusGeometry(0.78, 0.035, 8, 28);
+    const sharedFxSparkGeo = new THREE.OctahedronGeometry(0.08, 0);
+
     interface SceneRecord {
       kind: EngineEntity['kind'];
       primitive: MeshPrimitive;
@@ -1134,11 +1202,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       humanoid?: HumanoidVisualNodes;
       spawnerCrate?: SpawnerCrateVisualNodes;
       spiderLegs?: THREE.Group[];
-      spiderMat?: THREE.MeshStandardMaterial;
+      spiderMat?: THREE.MeshLambertMaterial;
       rotors?: THREE.Object3D[];
-      light?: THREE.PointLight;
+      primaryMat?: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
+      isPbrMat?: boolean;
+      lastColor?: string;
+      lastTex?: THREE.Texture | null;
+      lastWire?: boolean;
+      lastPbrSig?: string;
+      fxGroup?: THREE.Group;
+      fxMode?: string;
+      fxColor?: string;
       bonesMap?: Map<string, THREE.Object3D>;
       boneRestMap?: Record<string, BoneRestTransform>;
+      boneJoints?: Map<string, { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
       mixer?: THREE.AnimationMixer;
       activeClipName?: string | null;
       skeletonHelper?: THREE.SkeletonHelper;
@@ -1227,14 +1304,22 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (hits.length > 0) {
         let cur: THREE.Object3D | null = hits[0].object;
         let foundId: number | null = null;
+        let foundBoneJoint: string | null = null;
         while (cur) {
+          if (!foundBoneJoint && typeof cur.userData.boneJointName === 'string') {
+            foundBoneJoint = cur.userData.boneJointName;
+          }
           if (typeof cur.userData.entityId === 'number') {
             foundId = cur.userData.entityId;
             break;
           }
           cur = cur.parent;
         }
-        onSelectEntity(foundId);
+        if (foundId !== null && foundBoneJoint && foundId === selectedRef.current) {
+          onSelectBoneRef.current?.(foundId, foundBoneJoint);
+        } else {
+          onSelectEntity(foundId);
+        }
       } else {
         onSelectEntity(null);
       }
@@ -1313,12 +1398,40 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       legR: { x: 0, y: 0, z: 0 },
       shinR: { x: 10, y: 0, z: 0 },
     };
-    const poseOverridesScratch: Record<string, Vec3> = {};
+    const poseOverridesScratch: Record<string, { position?: Vec3; rotation: Vec3; scale?: Vec3 }> = {};
     const mouseEffective = createInitialMouseState();
 
     if (!usingWebGPU && !isSoftwareGl && renderer.compile) {
       renderer.compile(scene, editorCamera);
     }
+
+    // Pool Zero-GC de faíscas/anéis de impacto para golpes, tiros e caixas quebradas
+    const sharedSparkGeo = new THREE.RingGeometry(0.18, 0.42, 10);
+    const hitSparkPool = Array.from({ length: 6 }, () => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#FACC15',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const mesh = new THREE.Mesh(sharedSparkGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      return { mesh, mat, expiresAt: 0, duration: 0.18, baseScale: 1.0 };
+    });
+    let hitSparkCursor = 0;
+    const spawnHitSpark = (x: number, y: number, z: number, color = '#FACC15', baseScale = 1.0) => {
+      const s = hitSparkPool[hitSparkCursor % hitSparkPool.length];
+      hitSparkCursor++;
+      s.mesh.position.set(x, y, z);
+      s.mesh.rotation.set(Math.random() * 0.8, Math.random() * 1.4, Math.random() * 1.4);
+      s.mesh.scale.setScalar(baseScale * 0.6);
+      s.mat.color.set(color);
+      s.mat.opacity = 0.95;
+      s.baseScale = baseScale;
+      s.expiresAt = simClock + 0.18;
+      s.mesh.visible = true;
+    };
 
     const triggerCombatMove = (
       attacker: EngineEntity,
@@ -1326,20 +1439,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       list: EngineEntity[],
       nowSec: number
     ) => {
-      const baseCd = attacker.health?.attackCooldown ?? 0.3;
+      const baseCd = attacker.health?.attackCooldown ?? 0.26;
       const cd =
         move === 'capoeira'
-          ? 0.58
+          ? 0.5
           : move === 'roll'
-          ? 0.56
+          ? 0.48
           : move === 'kick'
-          ? 0.42
+          ? 0.36
           : baseCd;
       const readyAt = combatCooldownRef.current.get(attacker.id) ?? 0;
       if (nowSec < readyAt) return;
       combatCooldownRef.current.set(attacker.id, nowSec + cd);
 
-      const dur = move === 'capoeira' ? 0.46 : move === 'roll' ? 0.42 : move === 'kick' ? 0.34 : 0.28;
+      const dur = move === 'capoeira' ? 0.42 : move === 'roll' ? 0.38 : move === 'kick' ? 0.32 : 0.25;
       const nextCombo = move === 'punch' ? (comboIndexRef.current.get(attacker.id) ?? 0) + 1 : 0;
       comboIndexRef.current.set(attacker.id, nextCombo);
       attacker.animator.currentState = 'Attack';
@@ -1353,6 +1466,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       });
 
       const attackerTeam = attacker.health?.team ?? (isPlayerLike(attacker) ? 'player' : 'enemy');
+      const isUppercut = move === 'punch' && nextCombo > 0 && nextCombo % 3 === 0;
       if (attackerTeam === 'player') {
         gameSessionRef.current.lastMoveLabel =
           move === 'capoeira'
@@ -1361,26 +1475,35 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             ? 'Chute Forte!'
             : move === 'roll'
             ? 'Rolamento (Esquiva)'
+            : isUppercut
+            ? 'Gancho Finalizador!'
             : 'Soco Combo';
       }
 
       if (move === 'roll') {
         const rad = THREE.MathUtils.degToRad(attacker.rotation.y);
-        attacker.physics.velocity.x = Math.sin(rad) * 10.8;
-        attacker.physics.velocity.z = Math.cos(rad) * 10.8;
-        invulnUntilRef.current.set(attacker.id, nowSec + 0.48);
+        attacker.physics.velocity.x = Math.sin(rad) * 12.2;
+        attacker.physics.velocity.z = Math.cos(rad) * 12.2;
+        invulnUntilRef.current.set(attacker.id, nowSec + 0.5);
         return;
       }
 
-      const baseRange = attacker.health?.attackRange ?? 2.3;
-      const range = move === 'capoeira' ? baseRange + 1.05 : move === 'kick' ? baseRange + 0.5 : baseRange;
-      const baseDmg = attacker.health?.attackDamage ?? 26;
-      const dmg =
+      const baseRange = attacker.health?.attackRange ?? 2.45;
+      const range = move === 'capoeira' ? baseRange + 1.15 : move === 'kick' ? baseRange + 0.55 : baseRange;
+      const baseDmg = attacker.health?.attackDamage ?? 28;
+      const comboBonus =
+        attackerTeam === 'player' && nowSec < gameSessionRef.current.comboExpiresAt
+          ? 1 + Math.min(0.6, Math.floor(gameSessionRef.current.comboCount / 3) * 0.15)
+          : 1;
+      const moveMult =
         move === 'capoeira'
-          ? Math.round(baseDmg * 1.65)
+          ? 1.65
           : move === 'kick'
-          ? Math.round(baseDmg * 1.35)
-          : baseDmg;
+          ? 1.35
+          : isUppercut
+          ? 1.4
+          : 1.0;
+      const dmg = Math.round(baseDmg * moveMult * comboBonus);
 
       let hitAny = false;
       for (const target of list) {
@@ -1391,7 +1514,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const dy = target.position.y - attacker.position.y;
         const dz = gizmoCfgRef.current.is2DView ? 0 : target.position.z - attacker.position.z;
         const dist = Math.hypot(dx, dy, dz);
-        const effRange = target.script.mechanicPreset === 'EnemySpawner' ? range + 0.65 : range;
+        const effRange = target.script.mechanicPreset === 'EnemySpawner' ? range + 0.7 : range;
         if (dist > effRange) continue;
 
         const targetInvuln = invulnUntilRef.current.get(target.id) ?? 0;
@@ -1399,7 +1522,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
         hitAny = true;
         target.health.currentHp = Math.max(0, target.health.currentHp - dmg);
-        hitFlashUntilRef.current.set(target.id, nowSec + 0.18);
+        hitFlashUntilRef.current.set(target.id, nowSec + 0.2);
+        spawnHitSpark(
+          target.position.x,
+          target.position.y + 0.95,
+          target.position.z,
+          move === 'capoeira' ? '#C084FC' : isUppercut ? '#FB923C' : '#FACC15',
+          move === 'capoeira' ? 1.5 : 1.05
+        );
         if (target.health.team === 'player') {
           invulnUntilRef.current.set(target.id, nowSec + 0.72);
         }
@@ -1408,12 +1538,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (!target.physics.isStatic && target.script.mechanicPreset !== 'EnemySpawner') {
           const nx = dist > 0.01 ? dx / dist : 1;
           const nz = dist > 0.01 ? dz / dist : 0;
-          const kb = move === 'capoeira' ? 8.5 : move === 'kick' ? 7.6 : 5.4;
+          const kb = move === 'capoeira' ? 9.2 : move === 'kick' ? 8.2 : isUppercut ? 6.8 : 5.2;
           target.physics.velocity.x += nx * (attackerTeam === 'player' ? kb : 4.0);
           target.physics.velocity.z += nz * (attackerTeam === 'player' ? kb * 0.85 : 3.0);
           target.physics.velocity.y = Math.max(
             target.physics.velocity.y,
-            move === 'kick' || move === 'capoeira' ? 3.8 : 2.2
+            isUppercut ? 5.6 : move === 'kick' || move === 'capoeira' ? 4.2 : 2.1
           );
         }
 
@@ -1424,6 +1554,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           } else {
             lockedTargetMapRef.current.set(pSlot, null);
           }
+          gameSessionRef.current.comboCount =
+            nowSec < gameSessionRef.current.comboExpiresAt ? gameSessionRef.current.comboCount + 1 : 1;
+          gameSessionRef.current.comboExpiresAt = nowSec + 3.0;
+          gameSessionRef.current.score += 15 * Math.min(8, gameSessionRef.current.comboCount);
           gameSessionRef.current.lastHitEnemy = {
             name: target.name,
             hp: target.health.currentHp,
@@ -1433,10 +1567,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             target.active = false;
             gameSessionRef.current.koCount += 1;
             const isCrate = target.script.mechanicPreset === 'EnemySpawner';
-            gameSessionRef.current.score += isCrate ? 250 : 150;
+            gameSessionRef.current.score += isCrate ? 300 : 150;
             if (isCrate) {
-              camShakeRef.current = Math.max(camShakeRef.current, 0.36);
-              onScriptLogRef.current(`Caixa quebrada! ${target.name} destruída (+250 pts)`);
+              if (attacker.health) {
+                attacker.health.currentHp = Math.min(attacker.health.maxHp, attacker.health.currentHp + 20);
+              }
+              spawnHitSpark(target.position.x, target.position.y + 1.0, target.position.z, '#EF4444', 2.4);
+              camShakeRef.current = Math.max(camShakeRef.current, 0.34);
+              kodaAudioRuntime.playSfx3D('explosion', target.position, 0.9);
+              onScriptLogRef.current(`Caixa quebrada! ${target.name} destruída (+300 pts / +20 HP)`);
             } else {
               onScriptLogRef.current(`Nocaute! ${target.name} derrotado (+150 pts)`);
             }
@@ -1450,24 +1589,33 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
 
       if (hitAny && attackerTeam === 'player') {
-        camShakeRef.current = Math.max(camShakeRef.current, move === 'capoeira' ? 0.28 : move === 'kick' ? 0.2 : 0.12);
+        kodaAudioRuntime.setListener(attacker.position, { x: Math.sin(THREE.MathUtils.degToRad(attacker.rotation.y)), y: 0, z: Math.cos(THREE.MathUtils.degToRad(attacker.rotation.y)) });
+        kodaAudioRuntime.playSfx3D('hit', attacker.position, 0.75);
+        camShakeRef.current = Math.max(
+          camShakeRef.current,
+          move === 'capoeira' ? 0.28 : isUppercut ? 0.24 : move === 'kick' ? 0.2 : 0.11
+        );
       }
     };
 
     const triggerMeleeAttack = (attacker: EngineEntity, list: EngineEntity[], nowSec: number) =>
       triggerCombatMove(attacker, 'punch', list, nowSec);
 
-    const triggerShoot = (shooter: EngineEntity, nowSec: number) => {
-      const cd = shooter.health?.attackCooldown ?? 0.24;
+    const triggerShoot = (shooter: EngineEntity, nowSec: number, forceSpread = false) => {
+      const isPlayer = (shooter.health?.team ?? 'player') === 'player';
+      const cd = forceSpread ? 0.48 : shooter.health?.attackCooldown ?? (isPlayer ? 0.18 : 2.1);
       const readyAt = combatCooldownRef.current.get(shooter.id) ?? 0;
       if (nowSec < readyAt) return;
       combatCooldownRef.current.set(shooter.id, nowSec + cd);
       shooter.animator.currentState = 'Attack';
-      attackAnimUntilRef.current.set(shooter.id, nowSec + 0.22);
+      attackAnimUntilRef.current.set(shooter.id, nowSec + 0.18);
+      if (isPlayer) {
+        kodaAudioRuntime.playSfx3D('shoot', shooter.position, 0.55);
+      }
 
-      const speed = shooter.health?.projectileSpeed ?? 16;
-      const color = shooter.health?.projectileColor ?? '#38BDF8';
-      const dmg = shooter.health?.attackDamage ?? 25;
+      const speed = shooter.health?.projectileSpeed ?? (isPlayer ? 22 : 9.5);
+      const color = shooter.health?.projectileColor ?? (isPlayer ? '#38BDF8' : '#F87171');
+      const dmg = shooter.health?.attackDamage ?? 28;
 
       let dirX = 1;
       let dirZ = 0;
@@ -1479,32 +1627,39 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         dirZ = Math.cos(rad);
       }
 
-      const startPos = new THREE.Vector3(
-        shooter.position.x + dirX * 0.75,
-        shooter.position.y + (shooter.kind === 'Rig3D' ? 0.95 : 0.1),
-        shooter.position.z + dirZ * 0.75
-      );
+      const hasOverdrive = isPlayer && (forceSpread || nowSec < (overdriveUntilRef.current.get(shooter.id) ?? 0));
+      const angles = hasOverdrive ? [-0.14, 0, 0.14] : [0];
 
       let pMat = projectileMatCache.get(color);
       if (!pMat) {
         pMat = new THREE.MeshBasicMaterial({ color });
         projectileMatCache.set(color, pMat);
       }
-      const projMesh = new THREE.Mesh(sharedProjectileGeo, pMat);
-      projMesh.position.copy(startPos);
-      scene.add(projMesh);
 
-      projectilesRef.current.push({
-        id: nextProjId++,
-        ownerId: shooter.id,
-        team: shooter.health?.team ?? 'player',
-        damage: dmg,
-        pos: startPos,
-        vel: new THREE.Vector3(dirX * speed, 0, dirZ * speed),
-        ttl: 1.6,
-        color,
-        mesh: projMesh,
-      });
+      for (let ai = 0; ai < angles.length; ai++) {
+        const vy = Math.sin(angles[ai]) * speed;
+        const vx = dirX * Math.cos(angles[ai]) * speed;
+        const startPos = new THREE.Vector3(
+          shooter.position.x + dirX * 0.72,
+          shooter.position.y + (shooter.kind === 'Rig3D' ? 0.95 : 0.08),
+          shooter.position.z + dirZ * 0.72
+        );
+        const projMesh = new THREE.Mesh(sharedProjectileGeo, pMat);
+        projMesh.position.copy(startPos);
+        scene.add(projMesh);
+
+        projectilesRef.current.push({
+          id: nextProjId++,
+          ownerId: shooter.id,
+          team: shooter.health?.team ?? 'player',
+          damage: dmg,
+          pos: startPos,
+          vel: new THREE.Vector3(vx, vy, dirZ * speed),
+          ttl: isPlayer ? 1.35 : 1.9,
+          color,
+          mesh: projMesh,
+        });
+      }
     };
 
     const clearProjectiles = () => {
@@ -1573,12 +1728,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       gridHelper.visible = showGridRef.current;
       axesHelper.visible = showGridRef.current;
-      keyLight.position.set(
-        lightRef.current.lightDir.x * 12,
-        lightRef.current.lightDir.y * 12,
-        lightRef.current.lightDir.z * 12
-      );
-      ambientLight.intensity = lightRef.current.ambientIntensity + 0.5;
+      ambientLight.intensity = lightRef.current.ambientIntensity + 0.95;
 
       const playing = playStateRef.current.isPlaying && !playStateRef.current.isPaused;
       if (playing) {
@@ -1709,12 +1859,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           if (e.health?.team === 'player' && e.health.currentHp <= 0) continue;
 
           const attackUntil = attackAnimUntilRef.current.get(e.id) ?? 0;
-          if (simClock > attackUntil && e.animator.currentState === 'Attack') {
+          if (!e.playClipOnStart && simClock > attackUntil && e.animator.currentState === 'Attack') {
             e.animator.currentState = e.animator.paramSpeed > 0.1 ? 'Walk' : 'Idle';
           }
 
           // Avalia máquina de estados customizada do Animator (se houver transições configuradas)
-          if (e.animator.enabled && transitionsList.length > 0 && simClock > attackUntil) {
+          if (e.animator.enabled && !e.playClipOnStart && !e.animator.useKeyframes && transitionsList.length > 0 && simClock > attackUntil) {
             const clipDurSt = Math.max(0.2, e.animator.clipDuration);
             const clipNorm = (simClock % clipDurSt) / clipDurSt;
             for (let ti = 0; ti < transitionsList.length; ti++) {
@@ -1832,7 +1982,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   let moveZ = -inp.v;
                   if (isGtaCam) {
                     const camYaw = camYawMapRef.current.get(slot) ?? THREE.MathUtils.degToRad(e.rotation.y);
-                    // Forward = (sin(yaw), cos(yaw)), Right = (-cos(yaw), sin(yaw))
                     const fwdX = Math.sin(camYaw);
                     const fwdZ = Math.cos(camYaw);
                     const rightX = -Math.cos(camYaw);
@@ -1843,12 +1992,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   const mag = Math.max(1, Math.hypot(moveX, moveZ));
                   const nx = moveX / mag;
                   const nz = moveZ / mag;
-                  e.position.x += nx * e.script.params.moveSpeed * dt;
-                  e.position.z += nz * e.script.params.moveSpeed * dt;
+                  const holdT = (moveHoldTimeRef.current.get(e.id) ?? 0) + dt;
+                  moveHoldTimeRef.current.set(e.id, holdT);
+                  const isSprinting = holdT > 0.45;
+                  const spd = e.script.params.moveSpeed * (isSprinting ? 1.16 : 1.0);
+                  e.position.x += nx * spd * dt;
+                  e.position.z += nz * spd * dt;
                   e.rotation.y = Math.atan2(nx, nz) * (180 / Math.PI);
-                  e.animator.paramSpeed = e.script.params.moveSpeed;
-                  if (e.animator.paramGrounded && simClock > attackUntil) e.animator.currentState = 'Walk';
+                  e.animator.paramSpeed = spd;
+                  if (e.animator.paramGrounded && simClock > attackUntil) {
+                    e.animator.currentState = isSprinting ? 'Run' : 'Walk';
+                  }
                 } else {
+                  moveHoldTimeRef.current.set(e.id, 0);
                   e.animator.paramSpeed = 0;
                   if (e.animator.paramGrounded && simClock > attackUntil) e.animator.currentState = 'Idle';
                   if (lockedEnt && simClock > attackUntil) {
@@ -1878,11 +2034,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               }
             } else if (preset === 'Platformer2D' || preset === 'Shooter2D') {
               const inp = samplePlayerInput(inputFrame, slot);
+              const hasOverdrive = simClock < (overdriveUntilRef.current.get(e.id) ?? 0);
+              const moveSpd2D = e.script.params.moveSpeed * (hasOverdrive ? 1.18 : 1.0);
               if (Math.abs(inp.h) > 0.05) {
-                e.position.x += inp.h * e.script.params.moveSpeed * dt;
+                e.position.x += inp.h * moveSpd2D * dt;
                 if (!e.sprite) e.sprite = {};
                 e.sprite.flipX = inp.h < 0;
-                e.animator.paramSpeed = e.script.params.moveSpeed;
+                e.animator.paramSpeed = moveSpd2D;
                 if (e.animator.paramGrounded && simClock > attackUntil) e.animator.currentState = 'Walk';
               } else {
                 e.animator.paramSpeed = 0;
@@ -1894,7 +2052,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 e.animator.paramGrounded = false;
                 e.animator.currentState = 'Jump';
               }
-              if (inp.attack || inp.kick || inp.capoeira) {
+              if (inp.kick || inp.capoeira) {
+                if (preset === 'Shooter2D' || e.health?.canShoot) triggerShoot(e, simClock, true);
+                else triggerMeleeAttack(e, currentList, simClock);
+              } else if (inp.attack) {
                 if (preset === 'Shooter2D' || e.health?.canShoot) triggerShoot(e, simClock);
                 else triggerMeleeAttack(e, currentList, simClock);
               }
@@ -1996,6 +2157,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 } else {
                   triggerMeleeAttack(e, currentList, simClock);
                 }
+                if (gizmoCfgRef.current.is2DView && e.health?.canShoot && dist < 11.5 && dist > 2.0) {
+                  if (!e.sprite) e.sprite = {};
+                  e.sprite.flipX = dx < 0;
+                  triggerShoot(e, simClock);
+                }
               }
               if (preset === 'SpinningCanEnemy') {
                 const spinRate = e.script.params.rotateSpeed || 720;
@@ -2008,18 +2174,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             } else if (preset === 'EnemySpawner') {
               // Caixa Nascedora: gera novos inimigos periodicamente enquanto estiver ativa
               if (!spawnerNextAtRef.current.has(e.id)) {
-                spawnerNextAtRef.current.set(e.id, simClock + 3.0 + (e.id % 5) * 1.3);
+                spawnerNextAtRef.current.set(e.id, simClock + 2.5 + (e.id % 4) * 1.2);
               }
               const nextSpawnAt = spawnerNextAtRef.current.get(e.id)!;
-              const interval = Math.max(4.0, e.spawner?.spawnInterval ?? 8.5);
+              const interval = Math.max(4.0, e.spawner?.spawnInterval ?? 7.8);
               if (simClock >= nextSpawnAt) {
                 spawnerNextAtRef.current.set(e.id, simClock + interval);
                 const p1Ref = livingPlayersPool[0];
                 const distToPlayer = p1Ref
                   ? Math.hypot(p1Ref.position.x - e.position.x, p1Ref.position.z - e.position.z)
                   : 0;
-                const cap = e.spawner?.maxAlive ?? 14;
-                if (activeEnemiesPool.length < cap && distToPlayer < 26) {
+                const cap = e.spawner?.maxAlive ?? 6;
+                if (activeEnemiesPool.length < cap && distToPlayer < 22) {
                   const sid = nextSpawnedIdRef.current++;
                   const modeChoice = e.spawner?.spawnType ?? 'mixed';
                   const pick =
@@ -2027,7 +2193,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                       ? (['zombie', 'spider', 'spinning_can'] as const)[sid % 3]
                       : modeChoice;
                   const angle = (sid % 6) * 1.05;
-                  const sx = Math.max(-28, Math.min(36, e.position.x + Math.cos(angle) * 1.65));
+                  const sx = Math.max(-24, Math.min(28, e.position.x + Math.cos(angle) * 1.65));
                   const sz = Math.max(-5.0, Math.min(5.2, e.position.z + Math.sin(angle) * 1.65));
                   const spawned: EngineEntity = JSON.parse(JSON.stringify(e));
                   spawned.id = sid;
@@ -2048,24 +2214,24 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                     spawned.visualArchetype = 'spider';
                     spawned.scale = { x: 1.15, y: 1.15, z: 1.15 };
                     spawned.color = '#4338CA';
-                    spawned.health = { enabled: true, maxHp: 50, currentHp: 50, team: 'enemy', attackDamage: 10, attackRange: 1.45, attackCooldown: 0.8 };
-                    spawned.script = { ...spawned.script, scriptAssetId: null, mechanicPreset: 'SpiderEnemy', spinSpeedDeg: 0, params: { moveSpeed: 4.2, jumpForce: 5.5, rotateSpeed: 0, amplitude: 1.3 } };
+                    spawned.health = { enabled: true, maxHp: 48, currentHp: 48, team: 'enemy', attackDamage: 9, attackRange: 1.45, attackCooldown: 0.8 };
+                    spawned.script = { ...spawned.script, scriptAssetId: null, mechanicPreset: 'SpiderEnemy', spinSpeedDeg: 0, params: { moveSpeed: 4.3, jumpForce: 5.8, rotateSpeed: 0, amplitude: 1.3 } };
                   } else if (pick === 'spinning_can') {
                     spawned.name = `Lata_Nasc_${sid - 9999}`;
                     spawned.kind = 'Mesh3D';
                     spawned.visualArchetype = 'spinning_can';
                     spawned.scale = { x: 0.95, y: 1.1, z: 0.95 };
                     spawned.color = '#EF4444';
-                    spawned.health = { enabled: true, maxHp: 55, currentHp: 55, team: 'enemy', attackDamage: 12, attackRange: 1.35, attackCooldown: 0.7 };
-                    spawned.script = { ...spawned.script, scriptAssetId: null, mechanicPreset: 'SpinningCanEnemy', spinSpeedDeg: 740, params: { moveSpeed: 4.7, jumpForce: 0, rotateSpeed: 740, amplitude: 1.2 } };
+                    spawned.health = { enabled: true, maxHp: 52, currentHp: 52, team: 'enemy', attackDamage: 11, attackRange: 1.35, attackCooldown: 0.7 };
+                    spawned.script = { ...spawned.script, scriptAssetId: null, mechanicPreset: 'SpinningCanEnemy', spinSpeedDeg: 740, params: { moveSpeed: 4.9, jumpForce: 0, rotateSpeed: 740, amplitude: 1.2 } };
                   } else {
                     spawned.name = `Zumbi_Nasc_${sid - 9999}`;
                     spawned.kind = 'Rig3D';
                     spawned.visualArchetype = 'default';
                     spawned.scale = { x: 1, y: 1, z: 1 };
                     spawned.color = '#3F6212';
-                    spawned.health = { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 10, attackRange: 1.45, attackCooldown: 0.95 };
-                    spawned.script = { ...spawned.script, scriptAssetId: null, mechanicPreset: 'ZombieEnemy', spinSpeedDeg: 0, params: { moveSpeed: 2.4, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } };
+                    spawned.health = { enabled: true, maxHp: 60, currentHp: 60, team: 'enemy', attackDamage: 9, attackRange: 1.45, attackCooldown: 0.95 };
+                    spawned.script = { ...spawned.script, scriptAssetId: null, mechanicPreset: 'ZombieEnemy', spinSpeedDeg: 0, params: { moveSpeed: 2.5, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } };
                     spawned.animator = { ...spawned.animator, enabled: true, currentState: 'Walk' };
                   }
                   pendingSpawnsPool.push(spawned);
@@ -2081,6 +2247,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 e.rotation.y = vx >= 0 ? 90 : -90;
               }
               e.animator.currentState = 'Walk';
+              if (gizmoCfgRef.current.is2DView && e.health?.canShoot && e.health.team === 'enemy') {
+                const p1Ref = livingPlayersPool[0];
+                if (p1Ref && Math.abs(p1Ref.position.x - e.position.x) < 12.5) {
+                  if (!e.sprite) e.sprite = {};
+                  e.sprite.flipX = p1Ref.position.x < e.position.x;
+                  triggerShoot(e, simClock);
+                }
+              }
             } else if (preset === 'CollectibleSpin') {
               if (e.kind !== 'Sprite2D') e.rotation.y += e.script.params.rotateSpeed * dt;
               e.position.y += Math.sin(simClock * e.script.params.moveSpeed) * e.script.params.amplitude * dt;
@@ -2201,19 +2375,38 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               gizmoCfgRef.current.is2DView ? 0 : pr.pos.z - target.position.z
             );
             if (dist < 0.95) {
+              const tInv = invulnUntilRef.current.get(target.id) ?? 0;
+              if (target.health.team === 'player' && simClock < tInv) {
+                hit = true;
+                break;
+              }
               target.health.currentHp = Math.max(0, target.health.currentHp - pr.damage);
               hitFlashUntilRef.current.set(target.id, simClock + 0.16);
-              target.physics.velocity.x += Math.sign(pr.vel.x) * 3.5;
-              gameSessionRef.current.lastHitEnemy = {
-                name: target.name,
-                hp: target.health.currentHp,
-                maxHp: target.health.maxHp,
-              };
-              if (target.health.currentHp <= 0) {
-                target.active = false;
-                gameSessionRef.current.koCount += 1;
-                gameSessionRef.current.score += 150;
-                onScriptLogRef.current(`Alvo abatido: ${target.name} (+150 pts)`);
+              if (target.health.team === 'player') {
+                invulnUntilRef.current.set(target.id, simClock + 0.65);
+              }
+              if (!target.physics.isStatic) {
+                target.physics.velocity.x += Math.sign(pr.vel.x) * 3.6;
+              }
+              spawnHitSpark(pr.pos.x, pr.pos.y, pr.pos.z, pr.color, 0.95);
+              if (pr.team === 'player') {
+                gameSessionRef.current.comboCount =
+                  simClock < gameSessionRef.current.comboExpiresAt ? gameSessionRef.current.comboCount + 1 : 1;
+                gameSessionRef.current.comboExpiresAt = simClock + 3.0;
+                gameSessionRef.current.score += 10 * Math.min(6, gameSessionRef.current.comboCount);
+                gameSessionRef.current.lastHitEnemy = {
+                  name: target.name,
+                  hp: target.health.currentHp,
+                  maxHp: target.health.maxHp,
+                };
+                if (target.health.currentHp <= 0) {
+                  target.active = false;
+                  gameSessionRef.current.koCount += 1;
+                  gameSessionRef.current.score += 150;
+                  spawnHitSpark(target.position.x, ty, target.position.z, '#F97316', 1.6);
+                  camShakeRef.current = Math.max(camShakeRef.current, 0.16);
+                  onScriptLogRef.current(`Alvo abatido: ${target.name} (+150 pts)`);
+                }
               }
               hit = true;
               break;
@@ -2223,6 +2416,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           if (hit || pr.ttl <= 0) {
             scene.remove(pr.mesh);
             projectilesRef.current.splice(i, 1);
+          }
+        }
+
+        // Atualiza pool de faíscas de impacto
+        for (let si = 0; si < hitSparkPool.length; si++) {
+          const sp = hitSparkPool[si];
+          if (!sp.mesh.visible) continue;
+          const rem = sp.expiresAt - simClock;
+          if (rem <= 0) {
+            sp.mesh.visible = false;
+          } else {
+            const p = 1 - rem / sp.duration;
+            sp.mesh.scale.setScalar(sp.baseScale * (0.6 + p * 1.4));
+            sp.mat.opacity = 1 - p;
           }
         }
 
@@ -2244,17 +2451,23 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             const dz = gizmoCfgRef.current.is2DView ? 0 : pz - obj.position.z;
             const dist = Math.hypot(dx, dy, dz);
 
-            if (obj.script.mechanicPreset === 'CollectibleSpin' && dist < 1.2) {
+            if (obj.script.mechanicPreset === 'CollectibleSpin' && dist < 1.25) {
               obj.active = false;
               gameSessionRef.current.coinsCollected += 1;
-              gameSessionRef.current.score += 100;
+              gameSessionRef.current.score += 120;
               if (playerEntity.health) {
                 playerEntity.health.currentHp = Math.min(
                   playerEntity.health.maxHp,
-                  playerEntity.health.currentHp + 30
+                  playerEntity.health.currentHp + 35
                 );
               }
-              onScriptLogRef.current(`Item coletado: ${obj.name} (+30 HP / +100 pts)`);
+              spawnHitSpark(obj.position.x, obj.position.y + 0.3, obj.position.z, '#10B981', 1.4);
+              if (gizmoCfgRef.current.is2DView) {
+                overdriveUntilRef.current.set(playerEntity.id, simClock + 6.5);
+                onScriptLogRef.current(`Power-Up Tri-Shot ativado por 6.5s! (+35 HP / +120 pts)`);
+              } else {
+                onScriptLogRef.current(`Kit Médico coletado: ${obj.name} (+35 HP / +120 pts)`);
+              }
             } else if (obj.script.mechanicPreset === 'JumpPad') {
               const horiz = Math.hypot(dx, dz);
               if (horiz < Math.max(0.85, obj.scale.x * 0.55) && Math.abs(dy) < 1.15) {
@@ -2469,17 +2682,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }
       }
 
-      // Mantém luz principal de sombra acompanhando o jogador na rua
-      const p1LightFollow = currentList.find((item) => isPlayerLike(item) && (item.playerSlot ?? 1) === 1);
-      if (p1LightFollow) {
-        keyLight.position.set(
-          p1LightFollow.position.x + lightRef.current.lightDir.x * 16,
-          lightRef.current.lightDir.y * 18,
-          lightRef.current.lightDir.z * 16
-        );
-        keyLight.target.position.set(p1LightFollow.position.x, 0, 0);
-        keyLight.target.updateMatrixWorld();
-      }
+      // Retículo de mira (sem shadow camera updates dinâmicos)
 
       // Atualiza Retículo 3D animado sobre o mob ou caixa travada pelo P1
       const p1LockedId = lockedTargetMapRef.current.get(1) ?? null;
@@ -2558,17 +2761,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             scene.add(camGrp);
             rec = { kind: e.kind, primitive: e.primitive, visualArchetype: e.visualArchetype, root: camGrp };
           } else if (e.kind === 'PointLight') {
-            const grp = new THREE.Group();
-            grp.userData.entityId = e.id;
             const bulb = new THREE.Mesh(
-              new THREE.SphereGeometry(0.22, 12, 10),
+              new THREE.SphereGeometry(0.2, 8, 6),
               new THREE.MeshBasicMaterial({ color: e.color })
             );
             bulb.userData.entityId = e.id;
-            const pt = new THREE.PointLight(e.color, 3.5, 24);
-            grp.add(bulb, pt);
-            scene.add(grp);
-            rec = { kind: e.kind, primitive: e.primitive, visualArchetype: e.visualArchetype, root: grp, light: pt };
+            scene.add(bulb);
+            rec = { kind: e.kind, primitive: e.primitive, visualArchetype: e.visualArchetype, root: bulb };
           } else if (e.visualArchetype === 'spawner_crate') {
             const crate = buildSpawnerCrateVisual(e.id, e.color);
             scene.add(crate.root);
@@ -2652,19 +2851,26 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               skeletonHelper,
             };
           } else {
-            const mesh = new THREE.Mesh(
-              createPrimitiveGeometry(e.primitive),
-              new THREE.MeshStandardMaterial({ color: e.color, metalness: e.metallic, roughness: e.roughness })
-            );
+            const primaryMat = new THREE.MeshLambertMaterial({ color: e.color });
+            const mesh = new THREE.Mesh(createPrimitiveGeometry(e.primitive), primaryMat);
             mesh.userData.entityId = e.id;
             scene.add(mesh);
-            rec = { kind: e.kind, primitive: e.primitive, visualArchetype: e.visualArchetype, root: mesh };
+            rec = {
+              kind: e.kind,
+              primitive: e.primitive,
+              visualArchetype: e.visualArchetype,
+              root: mesh,
+              primaryMat,
+            };
           }
           recordMap.set(e.id, rec);
         }
 
         const root = rec.root;
-        root.visible = e.kind === 'Camera' ? !playStateRef.current.isPlaying && e.active : e.active;
+        root.visible =
+          e.kind === 'Camera' || e.kind === 'PointLight'
+            ? !playStateRef.current.isPlaying && e.active
+            : e.active;
         if (rec.skeletonHelper) rec.skeletonHelper.visible = e.active && e.showSkeletonHelper;
 
         const activeStateDef = e.animator.states?.find((s) => s.name === e.animator.currentState);
@@ -2683,7 +2889,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const libPreset = stateLibId ? libraryPresetMap.get(stateLibId) ?? null : null;
 
         const evalKeyframesSource: readonly Omit<TimelineKeyframe, 'id'>[] | null =
-          e.animator.useKeyframes && e.animator.keyframes.length > 0
+          (e.animator.useKeyframes || e.playClipOnStart) && e.animator.keyframes.length > 0
             ? e.animator.keyframes
             : stateClip && stateClip.keyframes.length > 0
             ? stateClip.keyframes
@@ -2701,7 +2907,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           evalKeyframesSource !== null &&
           (playing ||
             playStateRef.current.clipPreviewPlaying ||
-            (e.animator.useKeyframes && e.id === selectedRef.current));
+            ((e.animator.useKeyframes || e.playClipOnStart) && e.id === selectedRef.current));
 
         if (!isDraggingGizmo || e.id !== selectedRef.current || e.selectedBone) {
           let px = e.position.x, py = e.position.y, pz = e.position.z;
@@ -2802,26 +3008,34 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }
 
           if (rec.humanoid) {
-            rec.humanoid.bodyMat.color.set(isFlashing ? '#FCA5A5' : e.color);
-            rec.humanoid.bodyMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
-            rec.humanoid.bodyMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+            const wantColor = isFlashing ? '#FCA5A5' : e.color;
+            if (rec.lastColor !== wantColor) {
+              rec.humanoid.bodyMat.color.set(wantColor);
+              rec.humanoid.bodyMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
+              rec.humanoid.bodyMat.emissiveIntensity = isFlashing ? 0.6 : 0;
+              rec.lastColor = wantColor;
+            }
             if (rec.humanoid.bodyMat.map !== tex) {
               rec.humanoid.bodyMat.map = tex;
               rec.humanoid.bodyMat.needsUpdate = true;
             }
-            rec.humanoid.bodyMat.metalness = e.metallic;
-            rec.humanoid.bodyMat.roughness = e.roughness;
-            rec.humanoid.bodyMat.wireframe = e.wireframe || wireRef.current;
+            const wantWire = e.wireframe || wireRef.current;
+            if (rec.lastWire !== wantWire) {
+              rec.humanoid.bodyMat.wireframe = wantWire;
+              rec.lastWire = wantWire;
+            }
 
-            rec.humanoid.shadowDisc.position.y = -e.position.y + 0.028;
+            rec.humanoid.shadowDisc.position.y = -e.position.y + 0.026;
             (rec.humanoid.shadowDisc.material as THREE.MeshBasicMaterial).opacity = Math.max(
               0.15,
-              0.72 - e.position.y * 0.22
+              0.7 - e.position.y * 0.22
             );
 
             if (!skipBoneUpdate) {
               const isZomb = e.script.mechanicPreset === 'ZombieEnemy' || e.health?.team === 'enemy';
               const activeMove = playing ? combatMoveMapRef.current.get(e.id) : undefined;
+              const hasBoneOverrides = Object.keys(e.boneOverrides).length > 0;
+              const keepCustomInPlay = Boolean(e.playClipOnStart || e.animator.useKeyframes || (hasBoneOverrides && e.script.mechanicPreset === 'None'));
               let pose: HumanoidPose;
               if (activeMove && simClock < activeMove.endsAt) {
                 pose = evaluateRealisticHumanoidPose({
@@ -2836,12 +3050,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               } else if (
                 e.animator.enabled &&
                 !e.animator.useKeyframes &&
+                !keepCustomInPlay &&
                 (playing || playStateRef.current.clipPreviewPlaying)
               ) {
                 pose = evaluateRealisticHumanoidPose({
                   state: e.animator.currentState,
                   time: playing ? simClock * Math.max(0.2, stateSpeed) + e.id * 0.37 : animTime,
                   isZombie: isZomb,
+                  isStaggered: isFlashing && isZomb,
                 });
               } else {
                 poseScratch.hipsPosY = 0.9;
@@ -2882,70 +3098,113 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               }
 
               for (const k in poseOverridesScratch) delete poseOverridesScratch[k];
-              if (
-                (shouldEvalKeyframes && evalKeyframesSource) ||
-                (isDraggingGizmo && e.id === selectedRef.current && e.selectedBone)
-              ) {
-                const allBoneKeys = [
-                  'spine',
-                  'head',
-                  'armL',
-                  'forearmL',
-                  'armR',
-                  'forearmR',
-                  'legL',
-                  'shinL',
-                  'legR',
-                  'shinR',
-                ] as const;
-                for (const b of allBoneKeys) {
-                  if (isDraggingGizmo && e.id === selectedRef.current && e.selectedBone === b) {
+              const allBoneKeys = [
+                'hips',
+                'spine',
+                'head',
+                'armL',
+                'forearmL',
+                'armR',
+                'forearmR',
+                'legL',
+                'shinL',
+                'legR',
+                'shinR',
+              ] as const;
+              const applyStoredOverrides = !playing || keepCustomInPlay;
+              for (const b of allBoneKeys) {
+                if (isDraggingGizmo && e.id === selectedRef.current && e.selectedBone === b) {
+                  continue;
+                }
+                const storedOv = applyStoredOverrides ? e.boneOverrides[b] : undefined;
+                if (shouldEvalKeyframes && evalKeyframesSource) {
+                  const kx = sampleTrackValue(evalKeyframesSource, b, 'rotation', 'x', animTime);
+                  const ky = sampleTrackValue(evalKeyframesSource, b, 'rotation', 'y', animTime);
+                  const kz = sampleTrackValue(evalKeyframesSource, b, 'rotation', 'z', animTime);
+                  const px = sampleTrackValue(evalKeyframesSource, b, 'position', 'x', animTime);
+                  const py = sampleTrackValue(evalKeyframesSource, b, 'position', 'y', animTime);
+                  const pz = sampleTrackValue(evalKeyframesSource, b, 'position', 'z', animTime);
+                  const sx = sampleTrackValue(evalKeyframesSource, b, 'scale', 'x', animTime);
+                  const sy = sampleTrackValue(evalKeyframesSource, b, 'scale', 'y', animTime);
+                  const sz = sampleTrackValue(evalKeyframesSource, b, 'scale', 'z', animTime);
+                  const baseRot = b === 'hips' ? pose.hipsRot : pose[b];
+                  if (kx !== null || ky !== null || kz !== null || px !== null || py !== null || pz !== null || sx !== null || sy !== null || sz !== null) {
+                    poseOverridesScratch[b] = {
+                      position:
+                        px !== null || py !== null || pz !== null
+                          ? { x: px ?? storedOv?.position?.x ?? 0, y: py ?? storedOv?.position?.y ?? 0, z: pz ?? storedOv?.position?.z ?? 0 }
+                          : storedOv?.position,
+                      rotation: {
+                        x: kx ?? storedOv?.rotation.x ?? baseRot.x,
+                        y: ky ?? storedOv?.rotation.y ?? baseRot.y,
+                        z: kz ?? storedOv?.rotation.z ?? baseRot.z,
+                      },
+                      scale:
+                        sx !== null || sy !== null || sz !== null
+                          ? { x: sx ?? 1, y: sy ?? 1, z: sz ?? 1 }
+                          : storedOv?.scale,
+                    };
                     continue;
                   }
-                  if (shouldEvalKeyframes && evalKeyframesSource) {
-                    const kx = sampleTrackValue(evalKeyframesSource, b, 'rotation', 'x', animTime);
-                    const ky = sampleTrackValue(evalKeyframesSource, b, 'rotation', 'y', animTime);
-                    const kz = sampleTrackValue(evalKeyframesSource, b, 'rotation', 'z', animTime);
-                    if (kx !== null || ky !== null || kz !== null) {
-                      poseOverridesScratch[b] = { x: kx ?? pose[b].x, y: ky ?? pose[b].y, z: kz ?? pose[b].z };
-                    }
-                  }
+                }
+                if (storedOv) {
+                  poseOverridesScratch[b] = storedOv;
                 }
               }
-              applyHumanoidPose(rec.humanoid, pose, poseOverridesScratch);
+              const poseBlendAlpha =
+                !playing || shouldEvalKeyframes || !e.animator.enabled || keepCustomInPlay
+                  ? 1
+                  : 1 - Math.exp(-(activeMove ? 26 : 15) * dt);
+              blendAndApplyHumanoidPose(rec.humanoid, pose, poseBlendAlpha, poseOverridesScratch);
             }
           } else if (rec.spawnerCrate) {
-            rec.spawnerCrate.crateMat.color.set(isFlashing ? '#FCA5A5' : e.color);
-            rec.spawnerCrate.crateMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
-            rec.spawnerCrate.crateMat.emissiveIntensity = isFlashing ? 0.75 : 0;
+            const wantColor = isFlashing ? '#FCA5A5' : e.color;
+            if (rec.lastColor !== wantColor) {
+              rec.spawnerCrate.crateMat.color.set(wantColor);
+              rec.spawnerCrate.crateMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
+              rec.spawnerCrate.crateMat.emissiveIntensity = isFlashing ? 0.7 : 0;
+              rec.lastColor = wantColor;
+            }
             const hpRatio = e.health ? e.health.currentHp / Math.max(1, e.health.maxHp) : 1;
             rec.spawnerCrate.coreGroup.rotation.y = totalClock * (1.8 + (1 - hpRatio) * 3.0);
             rec.spawnerCrate.coreGroup.position.y = 1.46 + Math.sin(totalClock * 3.4 + e.id) * 0.08;
-            rec.spawnerCrate.beaconMat.emissiveIntensity = isFlashing ? 2.6 : 0.7 + hpRatio * 0.9;
+            rec.spawnerCrate.beaconMat.emissiveIntensity = isFlashing ? 1.8 : 0.65 + hpRatio * 0.7;
             if (isFlashing) {
               root.position.x += Math.sin(totalClock * 55) * 0.06;
             }
           } else if (rec.spiderLegs && rec.spiderMat) {
-            rec.spiderMat.color.set(isFlashing ? '#FCA5A5' : e.color);
-            rec.spiderMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
-            rec.spiderMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+            const wantColor = isFlashing ? '#FCA5A5' : e.color;
+            if (rec.lastColor !== wantColor) {
+              rec.spiderMat.color.set(wantColor);
+              rec.spiderMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
+              rec.spiderMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+              rec.lastColor = wantColor;
+            }
             const tSp = playing ? simClock * 16 : totalClock * 3;
             rec.spiderLegs.forEach((leg, idx) => {
               leg.rotation.y = Math.sin(tSp + idx * 1.4) * 0.35;
               leg.rotation.z = Math.cos(tSp + idx * 1.4) * 0.16;
             });
           } else if (rec.rotors && rec.spiderMat) {
-            rec.spiderMat.color.set(isFlashing ? '#FCA5A5' : e.color);
-            rec.spiderMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
-            rec.spiderMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+            const wantColor = isFlashing ? '#FCA5A5' : e.color;
+            if (rec.lastColor !== wantColor) {
+              rec.spiderMat.color.set(wantColor);
+              rec.spiderMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
+              rec.spiderMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+              rec.lastColor = wantColor;
+            }
             const spinR = totalClock * 18;
             for (let ri = 0; ri < rec.rotors.length; ri++) {
               rec.rotors[ri].rotation.y = ri % 2 === 0 ? spinR : -spinR;
             }
           } else if (rec.spiderMat) {
-            rec.spiderMat.color.set(isFlashing ? '#FCA5A5' : e.color);
-            rec.spiderMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
-            rec.spiderMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+            const wantColor = isFlashing ? '#FCA5A5' : e.color;
+            if (rec.lastColor !== wantColor) {
+              rec.spiderMat.color.set(wantColor);
+              rec.spiderMat.emissive.set(isFlashing ? '#DC2626' : '#000000');
+              rec.spiderMat.emissiveIntensity = isFlashing ? 0.65 : 0;
+              rec.lastColor = wantColor;
+            }
           } else if (rec.bonesMap && (!resolvedBlenderClipName || e.animator.useKeyframes) && !skipBoneUpdate) {
             rec.bonesMap.forEach((node, boneName) => {
               if (isDraggingGizmo && e.id === selectedRef.current && e.selectedBone === boneName) return;
@@ -2980,28 +3239,197 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             });
           }
 
-          if (rec.light) {
-            rec.light.color.set(e.color);
-          } else if (!rec.humanoid && !rec.spiderMat && !rec.spawnerCrate && e.primitive !== 'CustomModel') {
-            root.traverse((child) => {
-              if ((child as THREE.Mesh).isMesh) {
-                const mesh = child as THREE.Mesh;
-                mesh.castShadow = true;
-                mesh.receiveShadow = true;
-                const mat = mesh.material as THREE.MeshStandardMaterial;
-                mat.color.set(isFlashing ? '#FCA5A5' : e.color);
-                if (mat.map !== tex) {
-                  mat.map = tex;
-                  mat.needsUpdate = true;
-                }
-                mat.metalness = e.metallic;
-                mat.roughness = e.roughness;
-                mat.wireframe = e.wireframe || wireRef.current;
+          if (rec.primaryMat) {
+            const wantPbr = Boolean(
+              e.usePbrMaterial ||
+                e.normalMapUrl ||
+                e.roughnessMapUrl ||
+                e.metallicMapUrl ||
+                e.emissiveMapUrl ||
+                e.aoMapUrl ||
+                (e.effectPreset && e.effectPreset !== 'None') ||
+                (e.opacity !== undefined && e.opacity < 0.999) ||
+                e.doubleSided
+            );
+            if (wantPbr !== Boolean(rec.isPbrMat) && (root as THREE.Mesh).isMesh) {
+              const mesh = root as THREE.Mesh;
+              rec.primaryMat.dispose();
+              const nextMat = wantPbr
+                ? new THREE.MeshStandardMaterial({ color: e.color, metalness: e.metallic, roughness: e.roughness })
+                : new THREE.MeshLambertMaterial({ color: e.color });
+              mesh.material = nextMat;
+              rec.primaryMat = nextMat;
+              rec.isPbrMat = wantPbr;
+              rec.lastColor = undefined;
+              rec.lastTex = undefined;
+              rec.lastPbrSig = undefined;
+            }
+
+            const wantColor = isFlashing ? '#FCA5A5' : e.color;
+            if (rec.lastColor !== wantColor) {
+              rec.primaryMat.color.set(wantColor);
+              rec.lastColor = wantColor;
+            }
+            if (rec.lastTex !== tex) {
+              rec.primaryMat.map = tex;
+              rec.primaryMat.needsUpdate = true;
+              rec.lastTex = tex;
+            }
+            if (rec.isPbrMat && rec.primaryMat instanceof THREE.MeshStandardMaterial) {
+              const pbrSig = [
+                e.metallic,
+                e.roughness,
+                e.normalMapUrl || '',
+                e.roughnessMapUrl || '',
+                e.metallicMapUrl || '',
+                e.emissiveMapUrl || '',
+                e.aoMapUrl || '',
+                e.emissiveColor || '',
+                e.emissiveIntensity ?? 0,
+                e.opacity ?? 1,
+                e.doubleSided ? 1 : 0,
+                e.effectPreset || 'None',
+                isFlashing ? 1 : 0,
+              ].join('|');
+              if (rec.lastPbrSig !== pbrSig) {
+                const sm = rec.primaryMat;
+                sm.metalness = e.metallic;
+                sm.roughness = e.roughness;
+                sm.normalMap = getPbrMapTexture(e.normalMapUrl, true);
+                sm.roughnessMap = getPbrMapTexture(e.roughnessMapUrl, true);
+                sm.metalnessMap = getPbrMapTexture(e.metallicMapUrl, true);
+                sm.emissiveMap = getPbrMapTexture(e.emissiveMapUrl, false);
+                sm.aoMap = getPbrMapTexture(e.aoMapUrl, true);
+                const emColor = isFlashing
+                  ? '#DC2626'
+                  : e.effectPreset === 'EmissiveGlow' || e.effectPreset === 'RimHolo'
+                  ? e.emissiveColor || e.color
+                  : e.emissiveColor || '#000000';
+                sm.emissive.set(emColor);
+                sm.emissiveIntensity = isFlashing
+                  ? 0.8
+                  : e.effectPreset === 'EmissiveGlow'
+                  ? Math.max(0.8, e.emissiveIntensity ?? 1.4)
+                  : e.effectPreset === 'RimHolo'
+                  ? 0.85
+                  : e.emissiveIntensity ?? 0;
+                const op = e.effectPreset === 'RimHolo' ? Math.min(e.opacity ?? 1, 0.72) : e.opacity ?? 1;
+                sm.transparent = op < 0.999;
+                sm.opacity = op;
+                sm.side = e.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
+                sm.needsUpdate = true;
+                rec.lastPbrSig = pbrSig;
               }
-            });
+            }
+            const wantWire = e.wireframe || wireRef.current || e.effectPreset === 'RimHolo';
+            if (rec.lastWire !== wantWire) {
+              rec.primaryMat.wireframe = wantWire;
+              rec.lastWire = wantWire;
+            }
           } else if (rec.spawnerCrate) {
-            rec.spawnerCrate.crateMat.wireframe = e.wireframe || wireRef.current;
+            const wantWire = e.wireframe || wireRef.current;
+            if (rec.lastWire !== wantWire) {
+              rec.spawnerCrate.crateMat.wireframe = wantWire;
+              rec.lastWire = wantWire;
+            }
           }
+
+          // Efeitos 3D Unity/Godot (PulseAura, TrailSparks, OutlineToon, RimHolo)
+          const wantFx = e.effectPreset && e.effectPreset !== 'None' ? e.effectPreset : 'None';
+          const wantFxColor = e.emissiveColor || e.color || '#38BDF8';
+          if (wantFx !== 'None' && (wantFx !== rec.fxMode || wantFxColor !== rec.fxColor)) {
+            if (rec.fxGroup) {
+              root.remove(rec.fxGroup);
+              rec.fxGroup = undefined;
+            }
+            const fxGrp = new THREE.Group();
+            if (wantFx === 'PulseAura' || wantFx === 'RimHolo') {
+              const ringMat = new THREE.MeshBasicMaterial({
+                color: wantFxColor,
+                transparent: true,
+                opacity: 0.65,
+                side: THREE.DoubleSide,
+              });
+              const ring = new THREE.Mesh(sharedFxRingGeo, ringMat);
+              ring.rotation.x = Math.PI / 2;
+              ring.position.y = e.kind === 'Rig3D' ? 0.9 : 0;
+              fxGrp.add(ring);
+            } else if (wantFx === 'TrailSparks') {
+              const spMat = new THREE.MeshBasicMaterial({ color: wantFxColor });
+              for (let si = 0; si < 5; si++) {
+                const sp = new THREE.Mesh(sharedFxSparkGeo, spMat);
+                const ang = (si / 5) * Math.PI * 2;
+                sp.position.set(Math.cos(ang) * 0.85, (e.kind === 'Rig3D' ? 0.9 : 0.2) + (si % 2) * 0.25, Math.sin(ang) * 0.85);
+                fxGrp.add(sp);
+              }
+            } else if (wantFx === 'OutlineToon') {
+              const hullMat = new THREE.MeshBasicMaterial({
+                color: '#090B0F',
+                side: THREE.BackSide,
+                wireframe: false,
+              });
+              const hullMesh = new THREE.Mesh(createPrimitiveGeometry(e.primitive === 'CustomModel' ? 'Cube' : e.primitive), hullMat);
+              hullMesh.scale.setScalar(1.07);
+              if (e.kind === 'Rig3D') hullMesh.position.y = 0.95;
+              fxGrp.add(hullMesh);
+            }
+            root.add(fxGrp);
+            rec.fxGroup = fxGrp;
+            rec.fxMode = wantFx;
+            rec.fxColor = wantFxColor;
+          } else if (wantFx === 'None' && rec.fxGroup) {
+            root.remove(rec.fxGroup);
+            rec.fxGroup = undefined;
+            rec.fxMode = 'None';
+          }
+          if (rec.fxGroup) {
+            if (rec.fxMode === 'PulseAura' || rec.fxMode === 'RimHolo') {
+              const pulse = 1 + Math.sin(totalClock * 4.5 + e.id) * 0.14;
+              rec.fxGroup.scale.set(pulse, 1, pulse);
+              rec.fxGroup.rotation.y = totalClock * 1.6;
+            } else if (rec.fxMode === 'TrailSparks') {
+              rec.fxGroup.rotation.y = totalClock * 3.4;
+              rec.fxGroup.position.y = Math.sin(totalClock * 4 + e.id) * 0.14;
+            }
+          }
+        }
+
+        // Esferas clicáveis de articulação dos ossos (Blender Pose Mode) no objeto selecionado
+        const showJoints =
+          !playStateRef.current.isPlaying &&
+          e.id === selectedRef.current &&
+          e.active &&
+          e.showSkeletonHelper &&
+          Boolean(rec.bonesMap && rec.bonesMap.size > 0);
+
+        if (showJoints && rec.bonesMap) {
+          if (!rec.boneJoints) {
+            rec.boneJoints = new Map();
+            rec.bonesMap.forEach((boneNode, bName) => {
+              const mat = new THREE.MeshBasicMaterial({
+                color: bName === e.selectedBone ? '#38BDF8' : '#F59E0B',
+                depthTest: false,
+                transparent: true,
+                opacity: 0.92,
+              });
+              const jointMesh = new THREE.Mesh(sharedBoneJointGeo, mat);
+              jointMesh.renderOrder = 999;
+              jointMesh.userData.entityId = e.id;
+              jointMesh.userData.boneJointName = bName;
+              boneNode.add(jointMesh);
+              rec.boneJoints!.set(bName, { mesh: jointMesh, mat });
+            });
+          }
+          rec.boneJoints.forEach(({ mesh, mat }, bName) => {
+            mesh.visible = true;
+            const isActiveBone = bName === e.selectedBone;
+            mat.color.set(isActiveBone ? '#38BDF8' : '#F59E0B');
+            mesh.scale.setScalar(isActiveBone ? 1.45 : 0.95);
+          });
+        } else if (rec.boneJoints) {
+          rec.boneJoints.forEach(({ mesh }) => {
+            mesh.visible = false;
+          });
         }
 
         if (e.id === selectedRef.current && e.active && !playStateRef.current.isPlaying) {
@@ -3221,6 +3649,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           lastHitEnemy: gameSessionRef.current.lastHitEnemy,
           lockedTargetName: p1LockedEnt ? p1LockedEnt.name : null,
           lastMoveLabel: gameSessionRef.current.lastMoveLabel,
+          comboCount: simClock < gameSessionRef.current.comboExpiresAt ? gameSessionRef.current.comboCount : 0,
+          overdriveSec: p1 ? Math.max(0, (overdriveUntilRef.current.get(p1.id) ?? 0) - simClock) : 0,
           monitorCameraName: monitorCamEnt ? monitorCamEnt.name : null,
           activeMainCamName,
         });
@@ -3241,6 +3671,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       cancelAnimationFrame(resizeRaf);
       clearProjectiles();
       sharedProjectileGeo.dispose();
+      sharedSparkGeo.dispose();
+      hitSparkPool.forEach((s) => s.mat.dispose());
       projectileMatCache.forEach((m) => m.dispose());
       projectileMatCache.clear();
       ro.disconnect();
@@ -3256,7 +3688,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       textureCache.forEach((t) => t.dispose());
       gifCache.forEach((g) => g.tex.dispose());
       defaultSpriteTex.dispose();
-      envRT?.dispose();
       if (gifHost.parentNode) gifHost.parentNode.removeChild(gifHost);
       renderer!.dispose();
       if (renderer!.domElement.parentNode === container) container.removeChild(renderer!.domElement);
@@ -3321,16 +3752,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       onContextMenu={(ev) => {
         if (isPlaying) ev.preventDefault();
       }}
-      className="relative w-full h-full overflow-hidden bg-[#0E1117] select-none"
+      className="relative w-full h-full overflow-hidden bg-[#090B0F] select-none"
     >
       {/* Divisor Central de Tela Dividida 2P (2 Câmeras) */}
       {isPlaying && hudState.splitScreen && (
         <>
           <div className="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 bg-blue-400/70 z-10" />
-          <div className="pointer-events-none absolute top-14 left-3 z-10 rounded bg-black/65 border border-blue-500/40 px-2 py-0.5 text-[11px] font-mono text-blue-200">
+          <div className="pointer-events-none absolute top-14 left-3 z-10 rounded bg-black/80 border border-blue-500/40 px-2 py-0.5 text-[11px] font-mono text-blue-200">
             Câmera P1 · Teclado
           </div>
-          <div className="pointer-events-none absolute top-14 right-3 z-10 rounded bg-black/65 border border-amber-500/40 px-2 py-0.5 text-[11px] font-mono text-amber-200">
+          <div className="pointer-events-none absolute top-14 right-3 z-10 rounded bg-black/80 border border-amber-500/40 px-2 py-0.5 text-[11px] font-mono text-amber-200">
             Câmera P2 · Touch / Setas
           </div>
         </>
@@ -3346,7 +3777,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               : 'w-[210px] h-[118px]'
           }`}
         >
-          <div className="absolute top-1 left-1.5 right-1.5 flex items-center justify-between text-[10px] font-mono text-sky-200 bg-black/65 px-1.5 py-0.5 rounded">
+          <div className="absolute top-1 left-1.5 right-1.5 flex items-center justify-between text-[10px] font-mono text-sky-200 bg-black/80 px-1.5 py-0.5 rounded">
             <span className="inline-flex items-center gap-1 truncate">
               <CameraIcon className="w-3 h-3 shrink-0" />
               Monitor: {hudState.monitorCameraName}
@@ -3355,10 +3786,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         </div>
       )}
 
-      {/* HUD de Jogo (Vida, Dano, Mira Travada, Câmeras, Controles e Maximizar Tela) */}
+      {/* HUD de Jogo (Vida, Dano, Combo, Overdrive, Mira Travada, Câmeras, Controles e Maximizar Tela) */}
       {isPlaying && (
         <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-md bg-black/75 border border-white/10 px-3 py-1.5 text-xs text-slate-100">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-md bg-black/80 border border-white/10 px-3 py-1.5 text-xs text-slate-100">
             <div className="flex items-center gap-1.5">
               <Heart className="w-3.5 h-3.5 text-red-400 shrink-0" />
               <span className="font-mono text-[11px]">P1</span>
@@ -3405,6 +3836,22 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             </span>
             <span className="text-slate-600">·</span>
             <span className="font-mono text-[11px] tabular-nums">Pts: {hudState.score}</span>
+            {hudState.comboCount >= 2 && (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+                  Combo x{hudState.comboCount}
+                </span>
+              </>
+            )}
+            {hudState.overdriveSec > 0 && (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="font-mono text-[11px] font-semibold text-sky-300 tabular-nums">
+                  Tri-Shot {hudState.overdriveSec.toFixed(1)}s
+                </span>
+              </>
+            )}
             {hudState.lockedTargetName && (
               <>
                 <span className="text-slate-600">·</span>
@@ -3437,12 +3884,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             {onUpdateInputSettings && (
               <>
                 <button
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.currentTarget.blur();
                     onUpdateInputSettings({
                       ...inputSettings,
                       touchControls: inputSettings.touchControls === 'always' ? 'off' : 'always',
-                    })
-                  }
+                    });
+                  }}
                   title="Alternar botões Touchscreen na tela"
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] border ${
                     inputSettings.touchControls !== 'off'
@@ -3453,12 +3901,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   <Hand className="w-3.5 h-3.5" /> Touch
                 </button>
                 <button
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.currentTarget.blur();
                     onUpdateInputSettings({
                       ...inputSettings,
                       splitScreenCoop: inputSettings.splitScreenCoop === 'always' ? 'auto_touch_keyboard' : 'always',
-                    })
-                  }
+                    });
+                  }}
                   title="Forçar ou deixar automático 2P Tela Dividida"
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] border ${
                     hudState.splitScreen || inputSettings.splitScreenCoop === 'always'
@@ -3472,7 +3921,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             )}
 
             <button
-              onClick={() => setFollowCam((v) => !v)}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setFollowCam((v) => !v);
+              }}
               className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] border ${
                 followCam
                   ? 'bg-blue-600/30 border-blue-500/50 text-blue-100'
@@ -3485,11 +3937,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
             {onToggleMaximize && (
               <button
-                onClick={onToggleMaximize}
-                title={isMaximized ? 'Restaurar interface do editor (ESC)' : 'Maximizar câmera na tela inteira'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMaximize();
+                }}
+                title={isMaximized ? 'Restaurar interface do editor' : 'Maximizar câmera na tela inteira'}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium border ${
                   isMaximized
-                    ? 'bg-emerald-600/80 border-emerald-400 text-white'
+                    ? 'bg-emerald-600/85 hover:bg-emerald-600 border-emerald-400 text-white'
                     : 'bg-blue-600 hover:bg-blue-500 border-blue-400/50 text-white'
                 }`}
               >
@@ -3497,7 +3952,116 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 {isMaximized ? 'Restaurar Editor' : 'Maximizar Câmera'}
               </button>
             )}
+
+            {onStopPlay && (
+              <button
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onStopPlay();
+                }}
+                title="Sair do Play Mode e voltar para edição"
+                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium border bg-red-600/90 hover:bg-red-500 border-red-400/60 text-white"
+              >
+                <Square className="w-3 h-3" />
+                Sair do Play
+              </button>
+            )}
           </div>
+        </div>
+      )}
+
+      {/* Interface Personalizada do Jogo (UI Builder Overlay em Play Mode) */}
+      {isPlaying && gameUI.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          {gameUI.map((el) => {
+            const over = uiVisibilityOverrides[el.id];
+            const isVis = over !== undefined ? over : el.visible;
+            if (!isVis) return null;
+            const rule = el.visibilityRule ?? 'always';
+            if (rule === 'when_won' && !hudState.won) return null;
+            if (rule === 'when_gameover' && !hudState.gameOver) return null;
+            if (rule === 'when_playing' && (hudState.won || hudState.gameOver)) return null;
+
+            const resolvedText = (el.text || '')
+              .replace(/\{hp\}/g, String(Math.round(hudState.p1Hp)))
+              .replace(/\{maxHp\}/g, String(Math.round(hudState.p1MaxHp)))
+              .replace(/\{score\}/g, String(hudState.score))
+              .replace(/\{ko\}/g, String(hudState.koCount))
+              .replace(/\{enemies\}/g, String(hudState.enemiesAlive))
+              .replace(/\{spawners\}/g, String(Math.max(0, hudState.spawnersTotal - hudState.spawnersBroken)))
+              .replace(/\{time\}/g, `${hudState.elapsed.toFixed(1)}s`);
+
+            const hpPct = Math.max(0, Math.min(100, (hudState.p1Hp / Math.max(1, hudState.p1MaxHp)) * 100));
+
+            const handleUiButtonClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+              e.stopPropagation();
+              e.currentTarget.blur();
+              if (el.action === 'restart_game') onRestartPlay?.();
+              else if (el.action === 'toggle_pause') onTogglePause?.();
+              else if (el.action === 'stop_play') onStopPlay?.();
+              else if (el.action === 'hide_target' && el.actionTargetId) {
+                setUiVisibilityOverrides((prev) => ({
+                  ...prev,
+                  [el.actionTargetId!]: false,
+                  [el.id]: false,
+                }));
+              } else if (el.action === 'show_target' && el.actionTargetId) {
+                setUiVisibilityOverrides((prev) => ({ ...prev, [el.actionTargetId!]: true }));
+              }
+            };
+
+            const commonStyle: React.CSSProperties = {
+              left: `${el.x}%`,
+              top: `${el.y}%`,
+              width: `${el.width}px`,
+              height: `${el.height}px`,
+              transform: 'translate(-50%, -50%)',
+              backgroundColor: el.bgColor,
+              color: el.textColor,
+              borderColor: el.borderColor || 'transparent',
+              borderWidth: el.borderColor && el.borderColor !== 'transparent' ? 1 : 0,
+              borderStyle: 'solid',
+              borderRadius: `${el.borderRadius ?? 6}px`,
+              opacity: el.opacity ?? 1,
+              fontSize: `${el.fontSize ?? 13}px`,
+            };
+
+            if (el.type === 'button') {
+              return (
+                <button
+                  key={el.id}
+                  type="button"
+                  onClick={handleUiButtonClick}
+                  style={commonStyle}
+                  className="pointer-events-auto absolute flex items-center justify-center font-semibold shadow-lg hover:brightness-110 active:scale-95 transition"
+                >
+                  <span className="px-2 truncate">{resolvedText}</span>
+                </button>
+              );
+            }
+
+            return (
+              <div
+                key={el.id}
+                style={commonStyle}
+                className="pointer-events-none absolute flex items-center justify-center overflow-hidden shadow-md"
+              >
+                {el.type === 'bar' ? (
+                  <div className="relative w-full h-full flex items-center justify-center">
+                    <div
+                      className="absolute inset-y-0 left-0 transition-all"
+                      style={{ width: `${hpPct}%`, backgroundColor: el.accentColor || '#10B981' }}
+                    />
+                    <span className="relative z-10 font-mono font-semibold drop-shadow">{resolvedText}</span>
+                  </div>
+                ) : el.type === 'image' && el.imageUrl ? (
+                  <img src={el.imageUrl} alt={el.name} className="w-full h-full object-contain" />
+                ) : (
+                  resolvedText && <span className="px-2 text-center font-semibold truncate">{resolvedText}</span>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -3682,13 +4246,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       )}
 
       {/* Barra discreta inferior de ajuda */}
-      <div className="pointer-events-none absolute bottom-2.5 left-3 z-10 inline-flex items-center gap-2 rounded-md bg-black/70 border border-white/10 px-2.5 py-1 text-[11px] text-slate-300">
+      <div className="pointer-events-none absolute bottom-2.5 left-3 z-10 inline-flex items-center gap-2 rounded-md bg-black/80 border border-white/10 px-2.5 py-1 text-[11px] text-slate-300">
         <Keyboard className="w-3.5 h-3.5 text-slate-400 shrink-0" />
         <span>
           {isPlaying
             ? is2DView
-              ? 'A/D Mover · Espaço Pular · F / Clique Atirar · Teclado + Touch ativa 2P Split'
-              : 'WASD Mover · F Soco · C/Dir Chute · Q Capoeira · Shift Rolar · T Soltar Mira · Arraste Mouse gira Câmera GTA'
+              ? 'A/D Mover · Espaço Pular · F Atirar · C Rajada Tripla · Teclado + Touch ativa 2P Split'
+              : 'WASD Mover/Correr · F Combo 3 Socos · C Chute · Q Capoeira 360° · Shift Rolar · T Mira · Arraste Mouse gira Câmera'
             : 'Arraste .PNG / .GIF / .FBX / .OBJ / .GLB · Clique na Câmera para configurar Monitor'}
         </span>
       </div>

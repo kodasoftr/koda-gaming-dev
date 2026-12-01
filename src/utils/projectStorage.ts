@@ -25,6 +25,7 @@ const STORAGE_KEY_V2 = 'koda_game_dev_projects_v2';
 const STORAGE_KEY_V3 = 'koda_game_dev_projects_v3';
 const STORAGE_KEY_V4 = 'koda_game_dev_projects_v4';
 const STORAGE_KEY_V5 = 'koda_game_dev_projects_v5';
+const STORAGE_KEY_V6 = 'koda_game_dev_projects_v6';
 
 export const PROJECT_ICON_OPTIONS: { id: ProjectIconId; label: string; defaultColor: string }[] = [
   { id: 'gamepad', label: 'Controle', defaultColor: '#3B82F6' },
@@ -446,18 +447,18 @@ function makeBaseEntity(
 
 export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] {
   if (mode === '2D') {
-    // Demo 2D Profissional: Fase longa de Tiro 2D com Zumbis nítidos, Aranhas, Latas Giratórias, Drones e Chefe
+    // Demo 2D Leve e Frenético: Tiro 2D: Invasão com Tri-Shot Powerup, Molas e Onda Dinâmica
     return [
       makeBaseEntity(1, 'Chao_Principal', 'Mesh3D', 'Cube', {
-        position: { x: 18, y: -0.45, z: 0 },
-        scale: { x: 76, y: 0.9, z: 2.8 },
+        position: { x: 12, y: -0.45, z: 0 },
+        scale: { x: 58, y: 0.9, z: 2.6 },
         color: '#334155',
         texturePreset: 'UVGrid',
-        uvTiling: { x: 26, y: 1 },
+        uvTiling: { x: 20, y: 1 },
         physics: { enabled: true, useGravity: false, isStatic: true },
       }),
       makeBaseEntity(2, 'Camera_2D_P1', 'Camera', 'Cube', {
-        position: { x: -12, y: 2.3, z: 16 },
+        position: { x: -10, y: 2.3, z: 16 },
         rotation: { x: -3, y: 0, z: 0 },
         color: '#38BDF8',
         camera: {
@@ -467,9 +468,9 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
           projection: 'Orthographic',
           orthoSize: 5.8,
           followTargetName: 'Atirador_1',
-          followOffset: { x: 1.5, y: 1.8, z: 16 },
-          smoothSpeed: 9.0,
-          showMonitor: true,
+          followOffset: { x: 2.2, y: 1.8, z: 16 },
+          smoothSpeed: 11.0,
+          showMonitor: false,
           monitorSize: 'small',
           gtaChase: false,
           lockOnEnabled: false,
@@ -477,7 +478,7 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
         physics: { enabled: false, useGravity: false, isStatic: true },
       }),
       makeBaseEntity(3, 'Camera_2D_P2', 'Camera', 'Cube', {
-        position: { x: -10, y: 2.3, z: 16 },
+        position: { x: -8.5, y: 2.3, z: 16 },
         rotation: { x: -3, y: 0, z: 0 },
         color: '#F59E0B',
         camera: {
@@ -487,8 +488,8 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
           projection: 'Orthographic',
           orthoSize: 5.8,
           followTargetName: 'Atirador_2',
-          followOffset: { x: 1.5, y: 1.8, z: 16 },
-          smoothSpeed: 9.0,
+          followOffset: { x: 2.2, y: 1.8, z: 16 },
+          smoothSpeed: 11.0,
           showMonitor: false,
           monitorSize: 'small',
           gtaChase: false,
@@ -498,21 +499,21 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
       }),
       makeBaseEntity(4, 'Atirador_1', 'Sprite2D', 'Quad2D', {
         playerSlot: 1,
-        position: { x: -14, y: 0.85, z: 0 },
+        position: { x: -12, y: 0.85, z: 0 },
         scale: { x: 1.55, y: 1.55, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_HERO, isGif: false, flipX: false, billboard: false, cols: 4, rows: 1, fps: 8 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_HERO, isGif: false, flipX: false, billboard: false, cols: 4, rows: 1, fps: 10 },
         health: {
           enabled: true,
-          maxHp: 120,
-          currentHp: 120,
+          maxHp: 130,
+          currentHp: 130,
           team: 'player',
-          attackDamage: 28,
-          attackRange: 16,
-          attackCooldown: 0.2,
+          attackDamage: 30,
+          attackRange: 18,
+          attackCooldown: 0.16,
           canShoot: true,
           projectileColor: '#38BDF8',
-          projectileSpeed: 19,
+          projectileSpeed: 24,
         },
         physics: { enabled: true, useGravity: true, isStatic: false, restitution: 0.05 },
         script: {
@@ -520,27 +521,27 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
           className: 'Shooter2DController',
           scriptAssetId: null,
           mechanicPreset: 'Shooter2D',
-          params: { moveSpeed: 6.4, jumpForce: 9.2, rotateSpeed: 0, amplitude: 0 },
+          params: { moveSpeed: 7.4, jumpForce: 9.8, rotateSpeed: 0, amplitude: 0 },
         },
       }),
       makeBaseEntity(5, 'Atirador_2', 'Sprite2D', 'Quad2D', {
         active: false,
         playerSlot: 2,
-        position: { x: -12.2, y: 0.85, z: 0 },
+        position: { x: -10.5, y: 0.85, z: 0 },
         scale: { x: 1.55, y: 1.55, z: 1 },
         color: '#FDE68A',
-        sprite: { sourceUrl: BUILTIN_SPRITE_HERO, isGif: false, flipX: false, billboard: false, cols: 4, rows: 1, fps: 8 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_HERO, isGif: false, flipX: false, billboard: false, cols: 4, rows: 1, fps: 10 },
         health: {
           enabled: true,
-          maxHp: 120,
-          currentHp: 120,
+          maxHp: 130,
+          currentHp: 130,
           team: 'player',
-          attackDamage: 28,
-          attackRange: 16,
-          attackCooldown: 0.2,
+          attackDamage: 30,
+          attackRange: 18,
+          attackCooldown: 0.16,
           canShoot: true,
           projectileColor: '#F59E0B',
-          projectileSpeed: 19,
+          projectileSpeed: 24,
         },
         physics: { enabled: true, useGravity: true, isStatic: false, restitution: 0.05 },
         script: {
@@ -548,330 +549,247 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
           className: 'Shooter2DController',
           scriptAssetId: null,
           mechanicPreset: 'Shooter2D',
-          params: { moveSpeed: 6.4, jumpForce: 9.2, rotateSpeed: 0, amplitude: 0 },
+          params: { moveSpeed: 7.4, jumpForce: 9.8, rotateSpeed: 0, amplitude: 0 },
         },
       }),
-      // Cenário / Plataformas multi-nível
+      // Plataformas compactas e dinâmicas
       makeBaseEntity(6, 'Plataforma_Urbana_1', 'Mesh3D', 'Cube', {
-        position: { x: -6.5, y: 1.75, z: 0 },
-        scale: { x: 4.5, y: 0.45, z: 1.8 },
+        position: { x: -4.5, y: 1.85, z: 0 },
+        scale: { x: 4.5, y: 0.42, z: 1.8 },
         color: '#8B5CF6',
         texturePreset: 'WoodGrain',
         uvTiling: { x: 2, y: 1 },
         physics: { enabled: true, useGravity: false, isStatic: true },
       }),
       makeBaseEntity(7, 'Plataforma_Galpao', 'Mesh3D', 'Cube', {
-        position: { x: 2.2, y: 2.6, z: 0 },
-        scale: { x: 5.5, y: 0.45, z: 1.8 },
+        position: { x: 4.0, y: 2.75, z: 0 },
+        scale: { x: 5.2, y: 0.42, z: 1.8 },
         color: '#0EA5E9',
         texturePreset: 'MetalPlate',
         uvTiling: { x: 3, y: 1 },
         physics: { enabled: true, useGravity: false, isStatic: true },
       }),
-      makeBaseEntity(8, 'Plataforma_Ponte_A', 'Mesh3D', 'Cube', {
-        position: { x: 11.5, y: 1.9, z: 0 },
-        scale: { x: 4.8, y: 0.45, z: 1.8 },
-        color: '#F59E0B',
-        texturePreset: 'MetalPlate',
-        uvTiling: { x: 2, y: 1 },
-        physics: { enabled: true, useGravity: false, isStatic: true },
-      }),
-      makeBaseEntity(9, 'Plataforma_Torre_Alta', 'Mesh3D', 'Cube', {
-        position: { x: 20.5, y: 3.4, z: 0 },
-        scale: { x: 5.2, y: 0.45, z: 1.8 },
+      makeBaseEntity(8, 'Plataforma_Torre', 'Mesh3D', 'Cube', {
+        position: { x: 14.5, y: 3.1, z: 0 },
+        scale: { x: 5.5, y: 0.42, z: 1.8 },
         color: '#6366F1',
         texturePreset: 'MetalPlate',
         uvTiling: { x: 3, y: 1 },
         physics: { enabled: true, useGravity: false, isStatic: true },
       }),
-      makeBaseEntity(10, 'Plataforma_Base_1', 'Mesh3D', 'Cube', {
-        position: { x: 31.0, y: 2.1, z: 0 },
-        scale: { x: 6.0, y: 0.45, z: 1.8 },
-        color: '#14B8A6',
-        texturePreset: 'WoodGrain',
-        uvTiling: { x: 3, y: 1 },
-        physics: { enabled: true, useGravity: false, isStatic: true },
-      }),
-      makeBaseEntity(11, 'Plataforma_Arena_Chefe', 'Mesh3D', 'Cube', {
-        position: { x: 42.0, y: 2.8, z: 0 },
-        scale: { x: 5.4, y: 0.45, z: 1.8 },
+      makeBaseEntity(9, 'Plataforma_Arena_Chefe', 'Mesh3D', 'Cube', {
+        position: { x: 25.0, y: 2.35, z: 0 },
+        scale: { x: 5.4, y: 0.42, z: 1.8 },
         color: '#EC4899',
         texturePreset: 'MetalPlate',
         uvTiling: { x: 3, y: 1 },
         physics: { enabled: true, useGravity: false, isStatic: true },
       }),
-      makeBaseEntity(12, 'Mola_Impulsora', 'Mesh3D', 'Cylinder', {
-        position: { x: 16.2, y: 0.25, z: 0 },
+      makeBaseEntity(10, 'Mola_Impulsora_1', 'Mesh3D', 'Cylinder', {
+        position: { x: 9.8, y: 0.25, z: 0 },
         scale: { x: 1.4, y: 0.45, z: 1.4 },
         color: '#10B981',
         physics: { enabled: true, useGravity: false, isStatic: true },
-        script: { mechanicPreset: 'JumpPad', params: { moveSpeed: 0, jumpForce: 13.5, rotateSpeed: 0, amplitude: 0 } },
+        script: { mechanicPreset: 'JumpPad', params: { moveSpeed: 0, jumpForce: 13.8, rotateSpeed: 0, amplitude: 0 } },
       }),
-      // Casinhas de fundo decorativas para a cidade 2D
-      makeBaseEntity(13, 'Casa_Fundo_1', 'Mesh3D', 'Cube', {
+      makeBaseEntity(11, 'Mola_Impulsora_2', 'Mesh3D', 'Cylinder', {
+        position: { x: 20.5, y: 0.25, z: 0 },
+        scale: { x: 1.4, y: 0.45, z: 1.4 },
+        color: '#10B981',
+        physics: { enabled: true, useGravity: false, isStatic: true },
+        script: { mechanicPreset: 'JumpPad', params: { moveSpeed: 0, jumpForce: 13.2, rotateSpeed: 0, amplitude: 0 } },
+      }),
+      // Duas casinhas leves ao fundo
+      makeBaseEntity(12, 'Casa_Fundo_1', 'Mesh3D', 'Cube', {
         visualArchetype: 'house',
-        position: { x: -7.5, y: 0, z: -2.4 },
-        scale: { x: 3.4, y: 3.2, z: 2.2 },
+        position: { x: -3.5, y: 0, z: -2.5 },
+        scale: { x: 3.6, y: 3.2, z: 2.0 },
         color: '#F59E0B',
         physics: { enabled: false, useGravity: false, isStatic: true },
       }),
-      makeBaseEntity(14, 'Casa_Fundo_2', 'Mesh3D', 'Cube', {
+      makeBaseEntity(13, 'Casa_Fundo_2', 'Mesh3D', 'Cube', {
         visualArchetype: 'house',
-        position: { x: 12.0, y: 0, z: -2.6 },
-        scale: { x: 4.2, y: 3.8, z: 2.2 },
+        position: { x: 18.0, y: 0, z: -2.5 },
+        scale: { x: 4.0, y: 3.6, z: 2.0 },
         color: '#3B82F6',
         physics: { enabled: false, useGravity: false, isStatic: true },
       }),
-      makeBaseEntity(15, 'Casa_Fundo_3', 'Mesh3D', 'Cube', {
-        visualArchetype: 'house',
-        position: { x: 33.0, y: 0, z: -2.5 },
-        scale: { x: 4.0, y: 3.5, z: 2.2 },
-        color: '#EF4444',
-        physics: { enabled: false, useGravity: false, isStatic: true },
-      }),
-      // MOBs 2D bem visíveis (rotation.y sempre 0!)
-      makeBaseEntity(16, 'Zumbi_2D_1', 'Sprite2D', 'Quad2D', {
-        position: { x: -4.5, y: 0.85, z: 0 },
+      // Invasores 2D ágeis
+      makeBaseEntity(14, 'Zumbi_2D_1', 'Sprite2D', 'Quad2D', {
+        position: { x: -3.5, y: 0.85, z: 0 },
         scale: { x: 1.6, y: 1.6, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_SLIME, cols: 2, rows: 1, fps: 5, flipX: true },
-        health: { enabled: true, maxHp: 60, currentHp: 60, team: 'enemy', attackDamage: 12, attackRange: 1.25, attackCooldown: 0.85 },
-        physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.1, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
-      }),
-      makeBaseEntity(17, 'Zumbi_2D_2', 'Sprite2D', 'Quad2D', {
-        position: { x: 2.2, y: 3.6, z: 0 },
-        scale: { x: 1.6, y: 1.6, z: 1 },
-        color: '#D9F99D',
-        sprite: { sourceUrl: BUILTIN_SPRITE_SLIME, cols: 2, rows: 1, fps: 5, flipX: true },
-        health: { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 12, attackRange: 1.25, attackCooldown: 0.85 },
-        physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.3, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
-      }),
-      makeBaseEntity(18, 'Aranha_2D_1', 'Sprite2D', 'Quad2D', {
-        position: { x: 8.0, y: 0.75, z: 0 },
-        scale: { x: 1.45, y: 1.45, z: 1 },
-        color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_SPIDER, cols: 2, rows: 1, fps: 8, flipX: true },
-        health: { enabled: true, maxHp: 45, currentHp: 45, team: 'enemy', attackDamage: 10, attackRange: 1.15, attackCooldown: 0.7 },
-        physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.1, jumpForce: 5.8, rotateSpeed: 0, amplitude: 1.2 } },
-      }),
-      makeBaseEntity(19, 'Lata_Giratoria_2D_1', 'Sprite2D', 'Quad2D', {
-        position: { x: 14.5, y: 0.75, z: 0 },
-        scale: { x: 1.35, y: 1.35, z: 1 },
-        color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_CAN, cols: 2, rows: 1, fps: 10 },
-        health: { enabled: true, maxHp: 55, currentHp: 55, team: 'enemy', attackDamage: 14, attackRange: 1.15, attackCooldown: 0.65 },
-        physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'SpinningCanEnemy', params: { moveSpeed: 4.6, jumpForce: 0, rotateSpeed: 540, amplitude: 1.0 } },
-      }),
-      makeBaseEntity(20, 'Zumbi_2D_3', 'Sprite2D', 'Quad2D', {
-        position: { x: 20.5, y: 4.3, z: 0 },
-        scale: { x: 1.65, y: 1.65, z: 1 },
-        color: '#FCA5A5',
-        sprite: { sourceUrl: BUILTIN_SPRITE_SLIME, cols: 2, rows: 1, fps: 5, flipX: true },
-        health: { enabled: true, maxHp: 80, currentHp: 80, team: 'enemy', attackDamage: 15, attackRange: 1.3, attackCooldown: 0.85 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_SLIME, cols: 2, rows: 1, fps: 6, flipX: true },
+        health: { enabled: true, maxHp: 55, currentHp: 55, team: 'enemy', attackDamage: 10, attackRange: 1.25, attackCooldown: 0.85 },
         physics: { enabled: true, useGravity: true, isStatic: false },
         script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.5, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
       }),
-      makeBaseEntity(21, 'Aranha_2D_2', 'Sprite2D', 'Quad2D', {
-        position: { x: 27.0, y: 0.75, z: 0 },
-        scale: { x: 1.5, y: 1.5, z: 1 },
+      makeBaseEntity(15, 'Aranha_2D_1', 'Sprite2D', 'Quad2D', {
+        position: { x: 3.8, y: 3.6, z: 0 },
+        scale: { x: 1.45, y: 1.45, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_SPIDER, cols: 2, rows: 1, fps: 8, flipX: true },
-        health: { enabled: true, maxHp: 55, currentHp: 55, team: 'enemy', attackDamage: 12, attackRange: 1.2, attackCooldown: 0.7 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_SPIDER, cols: 2, rows: 1, fps: 9, flipX: true },
+        health: { enabled: true, maxHp: 45, currentHp: 45, team: 'enemy', attackDamage: 10, attackRange: 1.2, attackCooldown: 0.7 },
         physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.3, jumpForce: 6.2, rotateSpeed: 0, amplitude: 1.2 } },
+        script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.4, jumpForce: 6.2, rotateSpeed: 0, amplitude: 1.2 } },
       }),
-      makeBaseEntity(22, 'Zumbi_2D_4', 'Sprite2D', 'Quad2D', {
-        position: { x: 31.5, y: 3.1, z: 0 },
-        scale: { x: 1.65, y: 1.65, z: 1 },
-        color: '#86EFAC',
-        sprite: { sourceUrl: BUILTIN_SPRITE_SLIME, cols: 2, rows: 1, fps: 5, flipX: true },
-        health: { enabled: true, maxHp: 85, currentHp: 85, team: 'enemy', attackDamage: 15, attackRange: 1.3, attackCooldown: 0.85 },
-        physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.6, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
-      }),
-      makeBaseEntity(23, 'Lata_Giratoria_2D_2', 'Sprite2D', 'Quad2D', {
-        position: { x: 38.0, y: 0.75, z: 0 },
-        scale: { x: 1.4, y: 1.4, z: 1 },
+      makeBaseEntity(16, 'Lata_Giratoria_2D_1', 'Sprite2D', 'Quad2D', {
+        position: { x: 7.5, y: 0.8, z: 0 },
+        scale: { x: 1.38, y: 1.38, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_CAN, cols: 2, rows: 1, fps: 10 },
-        health: { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 16, attackRange: 1.2, attackCooldown: 0.65 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_CAN, cols: 2, rows: 1, fps: 12 },
+        health: { enabled: true, maxHp: 55, currentHp: 55, team: 'enemy', attackDamage: 12, attackRange: 1.2, attackCooldown: 0.65 },
         physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'SpinningCanEnemy', params: { moveSpeed: 4.9, jumpForce: 0, rotateSpeed: 580, amplitude: 1.0 } },
+        script: { mechanicPreset: 'SpinningCanEnemy', params: { moveSpeed: 4.8, jumpForce: 0, rotateSpeed: 540, amplitude: 1.0 } },
       }),
-      makeBaseEntity(24, 'Drone_3D_1', 'Mesh3D', 'Cone', {
+      makeBaseEntity(17, 'Drone_3D_1', 'Mesh3D', 'Cone', {
         visualArchetype: 'drone',
-        position: { x: 7.5, y: 3.8, z: 0 },
+        position: { x: 10.5, y: 3.7, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
-        scale: { x: 1.05, y: 1.05, z: 1.05 },
+        scale: { x: 1.08, y: 1.08, z: 1.08 },
         color: '#EF4444',
-        metallic: 0.75,
-        roughness: 0.2,
-        health: { enabled: true, maxHp: 60, currentHp: 60, team: 'enemy', attackDamage: 14, attackRange: 1.25, attackCooldown: 0.95 },
+        health: { enabled: true, maxHp: 60, currentHp: 60, team: 'enemy', attackDamage: 12, attackRange: 1.25, attackCooldown: 2.2, canShoot: true, projectileColor: '#F87171', projectileSpeed: 9.0 },
         physics: { enabled: false, useGravity: false, isStatic: true },
-        script: { mechanicPreset: 'Patrol', spinSpeedDeg: 140, params: { moveSpeed: 2.1, jumpForce: 0, rotateSpeed: 140, amplitude: 2.4 } },
+        script: { mechanicPreset: 'Patrol', spinSpeedDeg: 140, params: { moveSpeed: 2.2, jumpForce: 0, rotateSpeed: 140, amplitude: 2.4 } },
       }),
-      makeBaseEntity(25, 'Drone_3D_2', 'Mesh3D', 'Cone', {
+      makeBaseEntity(18, 'Zumbi_2D_2', 'Sprite2D', 'Quad2D', {
+        position: { x: 15.5, y: 4.1, z: 0 },
+        scale: { x: 1.65, y: 1.65, z: 1 },
+        color: '#FCA5A5',
+        sprite: { sourceUrl: BUILTIN_SPRITE_SLIME, cols: 2, rows: 1, fps: 6, flipX: true },
+        health: { enabled: true, maxHp: 75, currentHp: 75, team: 'enemy', attackDamage: 13, attackRange: 1.3, attackCooldown: 0.85 },
+        physics: { enabled: true, useGravity: true, isStatic: false },
+        script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.7, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
+      }),
+      makeBaseEntity(19, 'Lata_Giratoria_2D_2', 'Sprite2D', 'Quad2D', {
+        position: { x: 22.5, y: 0.8, z: 0 },
+        scale: { x: 1.42, y: 1.42, z: 1 },
+        color: '#FFFFFF',
+        sprite: { sourceUrl: BUILTIN_SPRITE_CAN, cols: 2, rows: 1, fps: 12 },
+        health: { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 14, attackRange: 1.2, attackCooldown: 0.65 },
+        physics: { enabled: true, useGravity: true, isStatic: false },
+        script: { mechanicPreset: 'SpinningCanEnemy', params: { moveSpeed: 5.1, jumpForce: 0, rotateSpeed: 600, amplitude: 1.0 } },
+      }),
+      makeBaseEntity(20, 'Drone_3D_2', 'Mesh3D', 'Cone', {
         visualArchetype: 'drone',
-        position: { x: 28.0, y: 4.2, z: 0 },
+        position: { x: 25.5, y: 4.1, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
         scale: { x: 1.15, y: 1.15, z: 1.15 },
         color: '#F97316',
-        metallic: 0.75,
-        roughness: 0.2,
-        health: { enabled: true, maxHp: 75, currentHp: 75, team: 'enemy', attackDamage: 16, attackRange: 1.3, attackCooldown: 0.95 },
+        health: { enabled: true, maxHp: 75, currentHp: 75, team: 'enemy', attackDamage: 14, attackRange: 1.3, attackCooldown: 2.0, canShoot: true, projectileColor: '#FB923C', projectileSpeed: 9.5 },
         physics: { enabled: false, useGravity: false, isStatic: true },
-        script: { mechanicPreset: 'Patrol', spinSpeedDeg: 160, params: { moveSpeed: 2.3, jumpForce: 0, rotateSpeed: 160, amplitude: 2.8 } },
+        script: { mechanicPreset: 'Patrol', spinSpeedDeg: 160, params: { moveSpeed: 2.4, jumpForce: 0, rotateSpeed: 160, amplitude: 2.6 } },
       }),
-      makeBaseEntity(26, 'Zumbi_Chefe_2D', 'Sprite2D', 'Quad2D', {
-        position: { x: 46.5, y: 1.15, z: 0 },
+      makeBaseEntity(21, 'Zumbi_Chefe_2D', 'Sprite2D', 'Quad2D', {
+        position: { x: 30.5, y: 1.15, z: 0 },
         scale: { x: 2.15, y: 2.15, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_BOSS_ZOMBIE, cols: 2, rows: 1, fps: 4, flipX: true },
-        health: { enabled: true, maxHp: 190, currentHp: 190, team: 'enemy', attackDamage: 22, attackRange: 1.65, attackCooldown: 0.9 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_BOSS_ZOMBIE, cols: 2, rows: 1, fps: 5, flipX: true },
+        health: { enabled: true, maxHp: 170, currentHp: 170, team: 'enemy', attackDamage: 18, attackRange: 1.6, attackCooldown: 0.9, canShoot: true, projectileColor: '#C084FC', projectileSpeed: 9.0 },
         physics: { enabled: true, useGravity: true, isStatic: false },
-        script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.75, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
+        script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.9, jumpForce: 0, rotateSpeed: 0, amplitude: 1.0 } },
       }),
-      // Kits de Energia + Bandeira Meta
-      makeBaseEntity(27, 'Kit_Energia_1', 'Sprite2D', 'Quad2D', {
-        position: { x: -6.5, y: 2.65, z: 0 },
-        scale: { x: 0.95, y: 0.95, z: 1 },
+      // Kits de Energia (Curam + Liberam Tri-Shot Overdrive!) + Bandeira Meta
+      makeBaseEntity(22, 'Kit_Energia_1', 'Sprite2D', 'Quad2D', {
+        position: { x: -4.5, y: 2.7, z: 0 },
+        scale: { x: 0.98, y: 0.98, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_COIN, cols: 4, rows: 1, fps: 8 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_COIN, cols: 4, rows: 1, fps: 9 },
         physics: { enabled: false, useGravity: false, isStatic: true },
-        script: { mechanicPreset: 'CollectibleSpin', params: { moveSpeed: 3.0, jumpForce: 0, rotateSpeed: 0, amplitude: 0.15 } },
+        script: { mechanicPreset: 'CollectibleSpin', params: { moveSpeed: 3.2, jumpForce: 0, rotateSpeed: 0, amplitude: 0.16 } },
       }),
-      makeBaseEntity(28, 'Kit_Energia_2', 'Sprite2D', 'Quad2D', {
-        position: { x: 20.5, y: 4.3, z: 0 },
-        scale: { x: 0.95, y: 0.95, z: 1 },
+      makeBaseEntity(23, 'Kit_Energia_2', 'Sprite2D', 'Quad2D', {
+        position: { x: 14.5, y: 4.0, z: 0 },
+        scale: { x: 0.98, y: 0.98, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_COIN, cols: 4, rows: 1, fps: 8 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_COIN, cols: 4, rows: 1, fps: 9 },
         physics: { enabled: false, useGravity: false, isStatic: true },
-        script: { mechanicPreset: 'CollectibleSpin', params: { moveSpeed: 3.0, jumpForce: 0, rotateSpeed: 0, amplitude: 0.15 } },
+        script: { mechanicPreset: 'CollectibleSpin', params: { moveSpeed: 3.2, jumpForce: 0, rotateSpeed: 0, amplitude: 0.16 } },
       }),
-      makeBaseEntity(29, 'Kit_Energia_3', 'Sprite2D', 'Quad2D', {
-        position: { x: 42.0, y: 3.7, z: 0 },
-        scale: { x: 0.95, y: 0.95, z: 1 },
+      makeBaseEntity(24, 'Kit_Energia_3', 'Sprite2D', 'Quad2D', {
+        position: { x: 25.0, y: 3.25, z: 0 },
+        scale: { x: 0.98, y: 0.98, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_COIN, cols: 4, rows: 1, fps: 8 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_COIN, cols: 4, rows: 1, fps: 9 },
         physics: { enabled: false, useGravity: false, isStatic: true },
-        script: { mechanicPreset: 'CollectibleSpin', params: { moveSpeed: 3.0, jumpForce: 0, rotateSpeed: 0, amplitude: 0.15 } },
+        script: { mechanicPreset: 'CollectibleSpin', params: { moveSpeed: 3.2, jumpForce: 0, rotateSpeed: 0, amplitude: 0.16 } },
       }),
-      makeBaseEntity(30, 'Bandeira_Meta_2D', 'Sprite2D', 'Quad2D', {
-        position: { x: 51.5, y: 0.95, z: 0 },
-        scale: { x: 1.5, y: 1.5, z: 1 },
+      makeBaseEntity(25, 'Bandeira_Meta_2D', 'Sprite2D', 'Quad2D', {
+        position: { x: 35.0, y: 0.95, z: 0 },
+        scale: { x: 1.55, y: 1.55, z: 1 },
         color: '#FFFFFF',
-        sprite: { sourceUrl: BUILTIN_SPRITE_FLAG, cols: 2, rows: 1, fps: 4 },
+        sprite: { sourceUrl: BUILTIN_SPRITE_FLAG, cols: 2, rows: 1, fps: 5 },
         physics: { enabled: false, useGravity: false, isStatic: true },
         script: { mechanicPreset: 'Goal', params: { ...DEFAULT_PARAMS } },
-      }),
-      makeBaseEntity(31, 'Luz_Cena', 'PointLight', 'Sphere', {
-        position: { x: 12, y: 7.5, z: 6.0 },
-        color: '#FBBF24',
-        physics: { enabled: false, useGravity: false, isStatic: true },
       }),
     ];
   }
 
-  // Demo 3D: Briga de Rua estilo GTA — Objetivo: quebrar as 7 Caixas Nascedoras de Inimigos
+  // Demo 3D Leve e Divertido: Briga de Rua 3D estilo GTA (sem luzes dinâmicas, combos rápidos, 5 caixas)
   return [
     makeBaseEntity(1, 'Rua_Asfalto', 'Mesh3D', 'Plane', {
       position: { x: 4, y: -0.02, z: 0 },
-      scale: { x: 70, y: 1, z: 16 },
+      scale: { x: 56, y: 1, z: 15 },
       color: '#27303F',
       texturePreset: 'UVGrid',
-      uvTiling: { x: 20, y: 5 },
-      metallic: 0.08,
-      roughness: 0.88,
+      uvTiling: { x: 16, y: 4 },
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
     makeBaseEntity(2, 'Calcada_Fundo', 'Mesh3D', 'Cube', {
       position: { x: 4, y: 0.22, z: -6.8 },
-      scale: { x: 70, y: 0.44, z: 3.2 },
+      scale: { x: 56, y: 0.44, z: 3.0 },
       color: '#475569',
       texturePreset: 'Checkerboard',
-      uvTiling: { x: 24, y: 1 },
+      uvTiling: { x: 18, y: 1 },
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
     makeBaseEntity(3, 'Calcada_Frente', 'Mesh3D', 'Cube', {
       position: { x: 4, y: 0.22, z: 7.0 },
-      scale: { x: 70, y: 0.44, z: 2.4 },
+      scale: { x: 56, y: 0.44, z: 2.4 },
       color: '#475569',
       texturePreset: 'Checkerboard',
-      uvTiling: { x: 24, y: 1 },
+      uvTiling: { x: 18, y: 1 },
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
-    // Blocagens de casas pelo bairro
+    // 5 blocagens de casas leves pelo bairro (ótimo FPS e boa visibilidade)
     makeBaseEntity(4, 'Casa_Amarela', 'Mesh3D', 'Cube', {
       visualArchetype: 'house',
-      position: { x: -20.5, y: 0, z: -9.6 },
+      position: { x: -16.5, y: 0, z: -9.5 },
       scale: { x: 5.4, y: 4.3, z: 4.0 },
       color: '#F59E0B',
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
     makeBaseEntity(5, 'Casa_Azul', 'Mesh3D', 'Cube', {
       visualArchetype: 'house',
-      position: { x: -12.0, y: 0, z: -9.6 },
-      scale: { x: 5.6, y: 5.0, z: 4.2 },
+      position: { x: -6.0, y: 0, z: -9.6 },
+      scale: { x: 5.8, y: 5.0, z: 4.2 },
       color: '#3B82F6',
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
     makeBaseEntity(6, 'Sobrado_Tijolo', 'Mesh3D', 'Cube', {
       visualArchetype: 'house',
-      position: { x: -3.2, y: 0, z: -9.8 },
-      scale: { x: 6.2, y: 5.8, z: 4.4 },
+      position: { x: 5.0, y: 0, z: -9.6 },
+      scale: { x: 6.2, y: 5.4, z: 4.2 },
       color: '#DC2626',
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
-    makeBaseEntity(7, 'Casa_Verde', 'Mesh3D', 'Cube', {
+    makeBaseEntity(7, 'Mercado_Esquina', 'Mesh3D', 'Cube', {
       visualArchetype: 'house',
-      position: { x: 5.8, y: 0, z: -9.5 },
-      scale: { x: 5.4, y: 4.5, z: 4.0 },
-      color: '#10B981',
-      physics: { enabled: true, useGravity: false, isStatic: true },
-    }),
-    makeBaseEntity(8, 'Mercado_Esquina', 'Mesh3D', 'Cube', {
-      visualArchetype: 'house',
-      position: { x: 15.0, y: 0, z: -9.6 },
-      scale: { x: 6.4, y: 4.9, z: 4.5 },
+      position: { x: 16.5, y: 0, z: -9.6 },
+      scale: { x: 6.4, y: 4.9, z: 4.4 },
       color: '#8B5CF6',
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
-    makeBaseEntity(9, 'Casa_Ciano', 'Mesh3D', 'Cube', {
+    makeBaseEntity(8, 'Casa_Vinho_Sul', 'Mesh3D', 'Cube', {
       visualArchetype: 'house',
-      position: { x: 24.5, y: 0, z: -9.6 },
-      scale: { x: 5.8, y: 5.2, z: 4.2 },
-      color: '#0EA5E9',
-      physics: { enabled: true, useGravity: false, isStatic: true },
-    }),
-    makeBaseEntity(10, 'Galpao_Leste', 'Mesh3D', 'Cube', {
-      visualArchetype: 'house',
-      position: { x: 33.8, y: 0, z: -9.8 },
-      scale: { x: 6.8, y: 5.4, z: 4.6 },
-      color: '#6366F1',
-      physics: { enabled: true, useGravity: false, isStatic: true },
-    }),
-    makeBaseEntity(11, 'Casa_Laranja', 'Mesh3D', 'Cube', {
-      visualArchetype: 'house',
-      position: { x: -13.0, y: 0, z: 9.8 },
+      position: { x: 4.0, y: 0, z: 9.8 },
       rotation: { x: 0, y: 180, z: 0 },
-      scale: { x: 5.2, y: 4.2, z: 3.8 },
-      color: '#F97316',
-      physics: { enabled: true, useGravity: false, isStatic: true },
-    }),
-    makeBaseEntity(12, 'Casa_Vinho_Sul', 'Mesh3D', 'Cube', {
-      visualArchetype: 'house',
-      position: { x: 6.5, y: 0, z: 9.9 },
-      rotation: { x: 0, y: 180, z: 0 },
-      scale: { x: 5.8, y: 4.6, z: 4.0 },
+      scale: { x: 5.8, y: 4.5, z: 3.8 },
       color: '#BE123C',
       physics: { enabled: true, useGravity: false, isStatic: true },
     }),
-    makeBaseEntity(13, 'Camera_P1', 'Camera', 'Cube', {
-      position: { x: -21.2, y: 2.65, z: 0.5 },
+    makeBaseEntity(9, 'Camera_P1', 'Camera', 'Cube', {
+      position: { x: -18.5, y: 2.6, z: 0.5 },
       rotation: { x: -12, y: -90, z: 0 },
       color: '#38BDF8',
       camera: {
@@ -879,20 +797,20 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
         isMain: true,
         playerSlot: 1,
         projection: 'Perspective',
-        fov: 54,
+        fov: 56,
         followTargetName: 'Jogador_1',
-        followOffset: { x: 0, y: 2.65, z: -5.8 },
-        smoothSpeed: 10.0,
-        showMonitor: true,
+        followOffset: { x: 0, y: 2.6, z: -5.6 },
+        smoothSpeed: 12.0,
+        showMonitor: false,
         monitorSize: 'small',
         gtaChase: true,
         lockOnEnabled: true,
-        lockOnRange: 6.8,
+        lockOnRange: 7.2,
       },
       physics: { enabled: false, useGravity: false, isStatic: true },
     }),
-    makeBaseEntity(14, 'Camera_P2', 'Camera', 'Cube', {
-      position: { x: -19.5, y: 2.65, z: -1.5 },
+    makeBaseEntity(10, 'Camera_P2', 'Camera', 'Cube', {
+      position: { x: -17.0, y: 2.6, z: -1.5 },
       rotation: { x: -12, y: -90, z: 0 },
       color: '#F59E0B',
       camera: {
@@ -900,33 +818,31 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
         isMain: false,
         playerSlot: 2,
         projection: 'Perspective',
-        fov: 54,
+        fov: 56,
         followTargetName: 'Jogador_2',
-        followOffset: { x: 0, y: 2.65, z: -5.8 },
-        smoothSpeed: 10.0,
+        followOffset: { x: 0, y: 2.6, z: -5.6 },
+        smoothSpeed: 12.0,
         showMonitor: false,
         monitorSize: 'small',
         gtaChase: true,
         lockOnEnabled: true,
-        lockOnRange: 6.8,
+        lockOnRange: 7.2,
       },
       physics: { enabled: false, useGravity: false, isStatic: true },
     }),
-    makeBaseEntity(15, 'Jogador_1', 'Rig3D', 'Cube', {
+    makeBaseEntity(11, 'Jogador_1', 'Rig3D', 'Cube', {
       playerSlot: 1,
-      position: { x: -15.5, y: 0, z: 0.5 },
+      position: { x: -13.5, y: 0, z: 0.4 },
       rotation: { x: 0, y: 90, z: 0 },
       color: '#2563EB',
-      metallic: 0.15,
-      roughness: 0.45,
       health: {
         enabled: true,
-        maxHp: 180,
-        currentHp: 180,
+        maxHp: 200,
+        currentHp: 200,
         team: 'player',
-        attackDamage: 26,
-        attackRange: 2.35,
-        attackCooldown: 0.26,
+        attackDamage: 30,
+        attackRange: 2.55,
+        attackCooldown: 0.22,
       },
       physics: { enabled: true, useGravity: true, isStatic: false, restitution: 0.05 },
       script: {
@@ -934,25 +850,23 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
         className: 'Brawler3DController',
         scriptAssetId: null,
         mechanicPreset: 'Brawler3D',
-        params: { moveSpeed: 6.6, jumpForce: 8.2, rotateSpeed: 150, amplitude: 0 },
+        params: { moveSpeed: 7.4, jumpForce: 8.6, rotateSpeed: 165, amplitude: 0 },
       },
     }),
-    makeBaseEntity(16, 'Jogador_2', 'Rig3D', 'Cube', {
+    makeBaseEntity(12, 'Jogador_2', 'Rig3D', 'Cube', {
       active: false,
       playerSlot: 2,
-      position: { x: -14.0, y: 0, z: -1.5 },
+      position: { x: -12.0, y: 0, z: -1.5 },
       rotation: { x: 0, y: 90, z: 0 },
       color: '#D97706',
-      metallic: 0.15,
-      roughness: 0.45,
       health: {
         enabled: true,
-        maxHp: 180,
-        currentHp: 180,
+        maxHp: 200,
+        currentHp: 200,
         team: 'player',
-        attackDamage: 26,
-        attackRange: 2.35,
-        attackCooldown: 0.26,
+        attackDamage: 30,
+        attackRange: 2.55,
+        attackCooldown: 0.22,
       },
       physics: { enabled: true, useGravity: true, isStatic: false, restitution: 0.05 },
       script: {
@@ -960,219 +874,152 @@ export function createStarterEntities(mode: '3D' | '2D' = '3D'): EngineEntity[] 
         className: 'Brawler3DController',
         scriptAssetId: null,
         mechanicPreset: 'Brawler3D',
-        params: { moveSpeed: 6.6, jumpForce: 8.2, rotateSpeed: 150, amplitude: 0 },
+        params: { moveSpeed: 7.4, jumpForce: 8.6, rotateSpeed: 165, amplitude: 0 },
       },
     }),
-    // 7 Caixas Nascedoras de Inimigos (Objetivo principal: quebrar todas as 7!)
-    makeBaseEntity(17, 'Caixa_Nascedora_1', 'Mesh3D', 'Cube', {
+    // 5 Caixas Nascedoras bem espaçadas com limite leve (maxAlive: 6) para 60 FPS constantes
+    makeBaseEntity(13, 'Caixa_Nascedora_1', 'Mesh3D', 'Cube', {
       visualArchetype: 'spawner_crate',
-      position: { x: -7.5, y: 0, z: -3.2 },
+      position: { x: -5.5, y: 0, z: -2.6 },
       scale: { x: 1.15, y: 1.15, z: 1.15 },
       color: '#9A3412',
-      spawner: { spawnInterval: 8.5, maxAlive: 14, spawnType: 'zombie' },
+      spawner: { spawnInterval: 7.5, maxAlive: 6, spawnType: 'zombie' },
+      health: { enabled: true, maxHp: 90, currentHp: 90, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
+      physics: { enabled: true, useGravity: false, isStatic: true },
+      script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
+    }),
+    makeBaseEntity(14, 'Caixa_Nascedora_2', 'Mesh3D', 'Cube', {
+      visualArchetype: 'spawner_crate',
+      position: { x: 1.2, y: 0, z: 2.8 },
+      scale: { x: 1.15, y: 1.15, z: 1.15 },
+      color: '#7C2D12',
+      spawner: { spawnInterval: 8.0, maxAlive: 6, spawnType: 'spider' },
+      health: { enabled: true, maxHp: 95, currentHp: 95, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
+      physics: { enabled: true, useGravity: false, isStatic: true },
+      script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
+    }),
+    makeBaseEntity(15, 'Caixa_Nascedora_3', 'Mesh3D', 'Cube', {
+      visualArchetype: 'spawner_crate',
+      position: { x: 8.0, y: 0, z: -2.4 },
+      scale: { x: 1.15, y: 1.15, z: 1.15 },
+      color: '#9A3412',
+      spawner: { spawnInterval: 8.2, maxAlive: 6, spawnType: 'spinning_can' },
       health: { enabled: true, maxHp: 100, currentHp: 100, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
       physics: { enabled: true, useGravity: false, isStatic: true },
       script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
     }),
-    makeBaseEntity(18, 'Caixa_Nascedora_2', 'Mesh3D', 'Cube', {
+    makeBaseEntity(16, 'Caixa_Nascedora_4', 'Mesh3D', 'Cube', {
       visualArchetype: 'spawner_crate',
-      position: { x: -0.5, y: 0, z: 3.3 },
+      position: { x: 14.8, y: 0, z: 2.6 },
       scale: { x: 1.15, y: 1.15, z: 1.15 },
       color: '#7C2D12',
-      spawner: { spawnInterval: 9.0, maxAlive: 14, spawnType: 'spider' },
-      health: { enabled: true, maxHp: 100, currentHp: 100, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
-      physics: { enabled: true, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
-    }),
-    makeBaseEntity(19, 'Caixa_Nascedora_3', 'Mesh3D', 'Cube', {
-      visualArchetype: 'spawner_crate',
-      position: { x: 6.5, y: 0, z: -2.9 },
-      scale: { x: 1.15, y: 1.15, z: 1.15 },
-      color: '#9A3412',
-      spawner: { spawnInterval: 9.2, maxAlive: 14, spawnType: 'spinning_can' },
+      spawner: { spawnInterval: 7.8, maxAlive: 6, spawnType: 'mixed' },
       health: { enabled: true, maxHp: 110, currentHp: 110, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
       physics: { enabled: true, useGravity: false, isStatic: true },
       script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
     }),
-    makeBaseEntity(20, 'Caixa_Nascedora_4', 'Mesh3D', 'Cube', {
+    makeBaseEntity(17, 'Caixa_Nascedora_5', 'Mesh3D', 'Cube', {
       visualArchetype: 'spawner_crate',
-      position: { x: 13.5, y: 0, z: 3.1 },
-      scale: { x: 1.15, y: 1.15, z: 1.15 },
-      color: '#7C2D12',
-      spawner: { spawnInterval: 8.8, maxAlive: 14, spawnType: 'mixed' },
-      health: { enabled: true, maxHp: 110, currentHp: 110, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
-      physics: { enabled: true, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
-    }),
-    makeBaseEntity(21, 'Caixa_Nascedora_5', 'Mesh3D', 'Cube', {
-      visualArchetype: 'spawner_crate',
-      position: { x: 20.5, y: 0, z: -3.2 },
-      scale: { x: 1.15, y: 1.15, z: 1.15 },
-      color: '#9A3412',
-      spawner: { spawnInterval: 8.5, maxAlive: 14, spawnType: 'zombie' },
-      health: { enabled: true, maxHp: 120, currentHp: 120, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
-      physics: { enabled: true, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
-    }),
-    makeBaseEntity(22, 'Caixa_Nascedora_6', 'Mesh3D', 'Cube', {
-      visualArchetype: 'spawner_crate',
-      position: { x: 26.8, y: 0, z: 3.0 },
-      scale: { x: 1.15, y: 1.15, z: 1.15 },
-      color: '#7C2D12',
-      spawner: { spawnInterval: 8.5, maxAlive: 14, spawnType: 'spinning_can' },
-      health: { enabled: true, maxHp: 120, currentHp: 120, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
-      physics: { enabled: true, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 90, amplitude: 0 } },
-    }),
-    makeBaseEntity(23, 'Caixa_Nascedora_7', 'Mesh3D', 'Cube', {
-      visualArchetype: 'spawner_crate',
-      position: { x: 32.5, y: 0, z: -0.2 },
+      position: { x: 21.5, y: 0, z: 0 },
       scale: { x: 1.25, y: 1.25, z: 1.25 },
       color: '#581C87',
-      spawner: { spawnInterval: 7.8, maxAlive: 14, spawnType: 'mixed' },
-      health: { enabled: true, maxHp: 140, currentHp: 140, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
+      spawner: { spawnInterval: 7.2, maxAlive: 6, spawnType: 'mixed' },
+      health: { enabled: true, maxHp: 130, currentHp: 130, team: 'enemy', attackDamage: 0, attackRange: 0, attackCooldown: 1 },
       physics: { enabled: true, useGravity: false, isStatic: true },
       script: { mechanicPreset: 'EnemySpawner', params: { moveSpeed: 0, jumpForce: 0, rotateSpeed: 120, amplitude: 0 } },
     }),
-    // Onda inicial de inimigos humanoides, aranhas e latas giratórias
-    makeBaseEntity(24, 'Zumbi_1', 'Rig3D', 'Cube', {
-      position: { x: -9.0, y: 0, z: 1.4 },
+    // Onda inicial enxuta e variada
+    makeBaseEntity(18, 'Zumbi_1', 'Rig3D', 'Cube', {
+      position: { x: -8.0, y: 0, z: 1.0 },
       rotation: { x: 0, y: -90, z: 0 },
       color: '#3F6212',
-      health: { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 9, attackRange: 1.45, attackCooldown: 0.95 },
-      physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.2, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } },
-    }),
-    makeBaseEntity(25, 'Aranha_1', 'Mesh3D', 'Cube', {
-      visualArchetype: 'spider',
-      position: { x: -4.0, y: 0.4, z: -1.8 },
-      rotation: { x: 0, y: -90, z: 0 },
-      scale: { x: 1.15, y: 1.15, z: 1.15 },
-      color: '#312E81',
-      health: { enabled: true, maxHp: 50, currentHp: 50, team: 'enemy', attackDamage: 10, attackRange: 1.45, attackCooldown: 0.8 },
-      physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.1, jumpForce: 5.5, rotateSpeed: 0, amplitude: 1.4 } },
-    }),
-    makeBaseEntity(26, 'Lata_Giratoria_1', 'Mesh3D', 'Cylinder', {
-      visualArchetype: 'spinning_can',
-      position: { x: 2.2, y: 0.55, z: 2.1 },
-      scale: { x: 0.95, y: 1.1, z: 0.95 },
-      color: '#EF4444',
-      metallic: 0.8,
-      roughness: 0.2,
-      health: { enabled: true, maxHp: 55, currentHp: 55, team: 'enemy', attackDamage: 12, attackRange: 1.35, attackCooldown: 0.7 },
-      physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'SpinningCanEnemy', spinSpeedDeg: 720, params: { moveSpeed: 4.6, jumpForce: 0, rotateSpeed: 720, amplitude: 1.2 } },
-    }),
-    makeBaseEntity(27, 'Zumbi_2', 'Rig3D', 'Cube', {
-      position: { x: 5.5, y: 0, z: -1.2 },
-      rotation: { x: 0, y: -90, z: 0 },
-      color: '#166534',
-      health: { enabled: true, maxHp: 70, currentHp: 70, team: 'enemy', attackDamage: 10, attackRange: 1.45, attackCooldown: 0.95 },
-      physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.4, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } },
-    }),
-    makeBaseEntity(28, 'Aranha_2', 'Mesh3D', 'Cube', {
-      visualArchetype: 'spider',
-      position: { x: 11.0, y: 0.4, z: 2.4 },
-      rotation: { x: 0, y: -90, z: 0 },
-      scale: { x: 1.2, y: 1.2, z: 1.2 },
-      color: '#4C1D95',
-      health: { enabled: true, maxHp: 60, currentHp: 60, team: 'enemy', attackDamage: 11, attackRange: 1.5, attackCooldown: 0.75 },
-      physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.3, jumpForce: 5.8, rotateSpeed: 0, amplitude: 1.4 } },
-    }),
-    makeBaseEntity(29, 'Lata_Giratoria_2', 'Mesh3D', 'Cylinder', {
-      visualArchetype: 'spinning_can',
-      position: { x: 16.5, y: 0.55, z: -2.0 },
-      scale: { x: 1.0, y: 1.15, z: 1.0 },
-      color: '#F97316',
-      metallic: 0.85,
-      roughness: 0.18,
-      health: { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 13, attackRange: 1.35, attackCooldown: 0.7 },
-      physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'SpinningCanEnemy', spinSpeedDeg: 780, params: { moveSpeed: 4.8, jumpForce: 0, rotateSpeed: 780, amplitude: 1.2 } },
-    }),
-    makeBaseEntity(30, 'Zumbi_3', 'Rig3D', 'Cube', {
-      position: { x: 19.0, y: 0, z: 1.5 },
-      rotation: { x: 0, y: -90, z: 0 },
-      color: '#365314',
-      health: { enabled: true, maxHp: 80, currentHp: 80, team: 'enemy', attackDamage: 12, attackRange: 1.5, attackCooldown: 0.9 },
+      health: { enabled: true, maxHp: 60, currentHp: 60, team: 'enemy', attackDamage: 8, attackRange: 1.45, attackCooldown: 0.95 },
       physics: { enabled: true, useGravity: true, isStatic: false },
       script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.5, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } },
     }),
-    makeBaseEntity(31, 'Aranha_3', 'Mesh3D', 'Cube', {
+    makeBaseEntity(19, 'Aranha_1', 'Mesh3D', 'Cube', {
       visualArchetype: 'spider',
-      position: { x: 24.0, y: 0.4, z: -1.4 },
+      position: { x: -2.0, y: 0.4, z: -1.2 },
       rotation: { x: 0, y: -90, z: 0 },
-      scale: { x: 1.25, y: 1.25, z: 1.25 },
-      color: '#3730A3',
-      health: { enabled: true, maxHp: 65, currentHp: 65, team: 'enemy', attackDamage: 12, attackRange: 1.5, attackCooldown: 0.75 },
+      scale: { x: 1.15, y: 1.15, z: 1.15 },
+      color: '#312E81',
+      health: { enabled: true, maxHp: 48, currentHp: 48, team: 'enemy', attackDamage: 9, attackRange: 1.45, attackCooldown: 0.8 },
       physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.4, jumpForce: 6.0, rotateSpeed: 0, amplitude: 1.4 } },
+      script: { mechanicPreset: 'SpiderEnemy', params: { moveSpeed: 4.3, jumpForce: 5.8, rotateSpeed: 0, amplitude: 1.4 } },
     }),
-    makeBaseEntity(32, 'Zumbi_4', 'Rig3D', 'Cube', {
-      position: { x: 28.5, y: 0, z: 0.8 },
+    makeBaseEntity(20, 'Lata_Giratoria_1', 'Mesh3D', 'Cylinder', {
+      visualArchetype: 'spinning_can',
+      position: { x: 4.2, y: 0.55, z: 1.4 },
+      scale: { x: 0.95, y: 1.1, z: 0.95 },
+      color: '#EF4444',
+      health: { enabled: true, maxHp: 52, currentHp: 52, team: 'enemy', attackDamage: 11, attackRange: 1.35, attackCooldown: 0.72 },
+      physics: { enabled: true, useGravity: true, isStatic: false },
+      script: { mechanicPreset: 'SpinningCanEnemy', spinSpeedDeg: 720, params: { moveSpeed: 4.8, jumpForce: 0, rotateSpeed: 720, amplitude: 1.2 } },
+    }),
+    makeBaseEntity(21, 'Zumbi_2', 'Rig3D', 'Cube', {
+      position: { x: 10.5, y: 0, z: -0.8 },
       rotation: { x: 0, y: -90, z: 0 },
-      color: '#4D7C0F',
-      health: { enabled: true, maxHp: 85, currentHp: 85, team: 'enemy', attackDamage: 13, attackRange: 1.5, attackCooldown: 0.9 },
+      color: '#166534',
+      health: { enabled: true, maxHp: 72, currentHp: 72, team: 'enemy', attackDamage: 10, attackRange: 1.45, attackCooldown: 0.9 },
       physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.6, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } },
+      script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.7, jumpForce: 0, rotateSpeed: 0, amplitude: 1.25 } },
     }),
-    makeBaseEntity(33, 'Zumbi_Chefe', 'Rig3D', 'Cube', {
-      position: { x: 30.8, y: 0, z: -1.6 },
+    makeBaseEntity(22, 'Lata_Giratoria_2', 'Mesh3D', 'Cylinder', {
+      visualArchetype: 'spinning_can',
+      position: { x: 16.5, y: 0.55, z: 0.8 },
+      scale: { x: 1.0, y: 1.15, z: 1.0 },
+      color: '#F97316',
+      health: { enabled: true, maxHp: 62, currentHp: 62, team: 'enemy', attackDamage: 12, attackRange: 1.35, attackCooldown: 0.7 },
+      physics: { enabled: true, useGravity: true, isStatic: false },
+      script: { mechanicPreset: 'SpinningCanEnemy', spinSpeedDeg: 780, params: { moveSpeed: 5.0, jumpForce: 0, rotateSpeed: 780, amplitude: 1.2 } },
+    }),
+    makeBaseEntity(23, 'Zumbi_Chefe', 'Rig3D', 'Cube', {
+      position: { x: 20.0, y: 0, z: -1.4 },
       rotation: { x: 0, y: -90, z: 0 },
       scale: { x: 1.32, y: 1.32, z: 1.32 },
       color: '#7E22CE',
-      health: { enabled: true, maxHp: 170, currentHp: 170, team: 'enemy', attackDamage: 18, attackRange: 1.75, attackCooldown: 0.95 },
+      health: { enabled: true, maxHp: 160, currentHp: 160, team: 'enemy', attackDamage: 15, attackRange: 1.7, attackCooldown: 0.95 },
       physics: { enabled: true, useGravity: true, isStatic: false },
-      script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.4, jumpForce: 0, rotateSpeed: 0, amplitude: 1.5 } },
+      script: { mechanicPreset: 'ZombieEnemy', params: { moveSpeed: 2.6, jumpForce: 0, rotateSpeed: 0, amplitude: 1.4 } },
     }),
-    // Kits Médicos pelo caminho
-    makeBaseEntity(34, 'Kit_Medico_1', 'Mesh3D', 'Cylinder', {
-      position: { x: -3.5, y: 0.7, z: 3.8 },
+    // Kits Médicos + Molas Impulsoras para saltos acrobáticos na rua
+    makeBaseEntity(24, 'Kit_Medico_1', 'Mesh3D', 'Cylinder', {
+      position: { x: -2.5, y: 0.7, z: 3.4 },
       rotation: { x: 90, y: 0, z: 0 },
-      scale: { x: 0.75, y: 0.25, z: 0.75 },
+      scale: { x: 0.78, y: 0.25, z: 0.78 },
       color: '#10B981',
-      metallic: 0.4,
-      roughness: 0.25,
       physics: { enabled: false, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'CollectibleSpin', spinSpeedDeg: 130, params: { moveSpeed: 3.0, jumpForce: 0, rotateSpeed: 130, amplitude: 0.2 } },
+      script: { mechanicPreset: 'CollectibleSpin', spinSpeedDeg: 140, params: { moveSpeed: 3.2, jumpForce: 0, rotateSpeed: 140, amplitude: 0.2 } },
     }),
-    makeBaseEntity(35, 'Kit_Medico_2', 'Mesh3D', 'Cylinder', {
-      position: { x: 10.5, y: 0.7, z: -4.0 },
+    makeBaseEntity(25, 'Kit_Medico_2', 'Mesh3D', 'Cylinder', {
+      position: { x: 11.2, y: 0.7, z: -3.5 },
       rotation: { x: 90, y: 0, z: 0 },
-      scale: { x: 0.75, y: 0.25, z: 0.75 },
+      scale: { x: 0.78, y: 0.25, z: 0.78 },
       color: '#10B981',
-      metallic: 0.4,
-      roughness: 0.25,
       physics: { enabled: false, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'CollectibleSpin', spinSpeedDeg: 130, params: { moveSpeed: 3.0, jumpForce: 0, rotateSpeed: 130, amplitude: 0.2 } },
+      script: { mechanicPreset: 'CollectibleSpin', spinSpeedDeg: 140, params: { moveSpeed: 3.2, jumpForce: 0, rotateSpeed: 140, amplitude: 0.2 } },
     }),
-    makeBaseEntity(36, 'Kit_Medico_3', 'Mesh3D', 'Cylinder', {
-      position: { x: 24.0, y: 0.7, z: 4.0 },
+    makeBaseEntity(26, 'Kit_Medico_3', 'Mesh3D', 'Cylinder', {
+      position: { x: 18.5, y: 0.7, z: 3.5 },
       rotation: { x: 90, y: 0, z: 0 },
-      scale: { x: 0.75, y: 0.25, z: 0.75 },
+      scale: { x: 0.78, y: 0.25, z: 0.78 },
       color: '#10B981',
-      metallic: 0.4,
-      roughness: 0.25,
       physics: { enabled: false, useGravity: false, isStatic: true },
-      script: { mechanicPreset: 'CollectibleSpin', spinSpeedDeg: 130, params: { moveSpeed: 3.0, jumpForce: 0, rotateSpeed: 130, amplitude: 0.2 } },
+      script: { mechanicPreset: 'CollectibleSpin', spinSpeedDeg: 140, params: { moveSpeed: 3.2, jumpForce: 0, rotateSpeed: 140, amplitude: 0.2 } },
     }),
-    makeBaseEntity(37, 'Luz_Poste_1', 'PointLight', 'Sphere', {
-      position: { x: -10.0, y: 6.0, z: -4.2 },
-      color: '#FBBF24',
-      physics: { enabled: false, useGravity: false, isStatic: true },
+    makeBaseEntity(27, 'Mola_Rua_1', 'Mesh3D', 'Cylinder', {
+      position: { x: 2.0, y: 0.22, z: -3.8 },
+      scale: { x: 1.35, y: 0.36, z: 1.35 },
+      color: '#10B981',
+      physics: { enabled: true, useGravity: false, isStatic: true },
+      script: { mechanicPreset: 'JumpPad', params: { moveSpeed: 0, jumpForce: 13.5, rotateSpeed: 0, amplitude: 0 } },
     }),
-    makeBaseEntity(38, 'Luz_Poste_2', 'PointLight', 'Sphere', {
-      position: { x: 12.0, y: 6.0, z: 3.8 },
-      color: '#60A5FA',
-      physics: { enabled: false, useGravity: false, isStatic: true },
-    }),
-    makeBaseEntity(39, 'Luz_Poste_3', 'PointLight', 'Sphere', {
-      position: { x: 28.0, y: 6.0, z: -3.5 },
-      color: '#F87171',
-      physics: { enabled: false, useGravity: false, isStatic: true },
+    makeBaseEntity(28, 'Mola_Rua_2', 'Mesh3D', 'Cylinder', {
+      position: { x: 16.0, y: 0.22, z: -3.8 },
+      scale: { x: 1.35, y: 0.36, z: 1.35 },
+      color: '#10B981',
+      physics: { enabled: true, useGravity: false, isStatic: true },
+      script: { mechanicPreset: 'JumpPad', params: { moveSpeed: 0, jumpForce: 13.5, rotateSpeed: 0, amplitude: 0 } },
     }),
   ];
 }
@@ -1267,14 +1114,40 @@ function normalizeLoadedProjects(projects: KodaProject[]): KodaProject[] {
 
 export function loadProjects(): KodaProject[] {
   try {
-    // Se V5 já existe (mesmo vazio []), respeita exclusões do usuário inclusive dos demos!
-    const rawV5 = localStorage.getItem(STORAGE_KEY_V5);
-    if (rawV5 !== null) {
-      const parsed = JSON.parse(rawV5);
+    // Se V6 já existe (mesmo vazio []), respeita exatamente os projetos e exclusões do usuário!
+    const rawV6 = localStorage.getItem(STORAGE_KEY_V6);
+    if (rawV6 !== null) {
+      const parsed = JSON.parse(rawV6);
       if (Array.isArray(parsed)) return normalizeLoadedProjects(parsed);
     }
 
     const defaults = getDefaultDemoProjects();
+
+    // Se havia V5, atualiza apenas as demos que não foram excluídas pelo usuário e preserva projetos customizados
+    const rawV5 = localStorage.getItem(STORAGE_KEY_V5);
+    if (rawV5 !== null) {
+      const parsedV5 = JSON.parse(rawV5);
+      if (Array.isArray(parsedV5)) {
+        const had3D = parsedV5.some((p: KodaProject) => p.id === 'proj_briga_rua_3d');
+        const had2D = parsedV5.some((p: KodaProject) => p.id === 'proj_tiro_2d');
+        const customUserProjects = parsedV5.filter(
+          (p: KodaProject) =>
+            p.id !== 'proj_aventura_3d' &&
+            p.id !== 'proj_plataforma_2d' &&
+            p.id !== 'proj_briga_rua_3d' &&
+            p.id !== 'proj_tiro_2d'
+        );
+        const refreshedDemos = defaults.filter(
+          (d) =>
+            (d.id === 'proj_briga_rua_3d' && had3D) ||
+            (d.id === 'proj_tiro_2d' && had2D)
+        );
+        const merged = normalizeLoadedProjects([...customUserProjects, ...refreshedDemos]);
+        saveProjects(merged);
+        return merged;
+      }
+    }
+
     const rawPrev =
       localStorage.getItem(STORAGE_KEY_V4) ??
       localStorage.getItem(STORAGE_KEY_V3) ??
@@ -1306,10 +1179,62 @@ export function loadProjects(): KodaProject[] {
 
 export function saveProjects(projects: KodaProject[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_V5, JSON.stringify(projects));
+    localStorage.setItem(STORAGE_KEY_V6, JSON.stringify(projects));
   } catch {
     // Ignora caso localStorage esteja cheio
   }
+}
+
+export function processGameIconFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo de imagem.'));
+    reader.onload = () => {
+      const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawDataUrl) {
+        reject(new Error('Arquivo de imagem vazio.'));
+        return;
+      }
+      const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+      if (isSvg && rawDataUrl.length < 180_000) {
+        resolve(rawDataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const size = 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawDataUrl);
+            return;
+          }
+          ctx.clearRect(0, 0, size, size);
+          const scale = Math.min(size / Math.max(1, img.width), size / Math.max(1, img.height));
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          const dx = (size - dw) / 2;
+          const dy = (size - dh) / 2;
+          ctx.drawImage(img, dx, dy, dw, dh);
+          resolve(canvas.toDataURL('image/png'));
+        } catch {
+          resolve(rawDataUrl);
+        }
+      };
+      img.onerror = () => {
+        if (rawDataUrl.startsWith('data:image/')) {
+          resolve(rawDataUrl);
+        } else {
+          reject(new Error('Formato de imagem não suportado pelo navegador.'));
+        }
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function parseImportedProjectJson(rawText: string, fileName: string): KodaProject {
@@ -1332,8 +1257,10 @@ export function parseImportedProjectJson(rawText: string, fileName: string): Kod
       transitions: Array.isArray(parsed.transitions)
         ? parsed.transitions
         : JSON.parse(JSON.stringify(DEFAULT_ANIMATOR_TRANSITIONS)),
+      gameUI: Array.isArray(parsed.gameUI) ? parsed.gameUI : [],
     };
   }
 
   throw new Error('Arquivo de projeto inválido. Use um .kproj ou .kscene válido.');
 }
+

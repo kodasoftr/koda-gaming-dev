@@ -1,94 +1,63 @@
-# Koda Game Dev — Guia de Estrutura de Diretórios (ECS + RHI + Multiplataforma)
+# Koda Engine — Arquitetura C++20 Zero-Overhead (Core, RHI, Audio, Editor, Exporters)
 
-Esta estrutura organiza o projeto para escalar de um protótipo single-file (`koda_game_dev.cpp`) para uma engine modular em C++17 compilável via CMake no Visual Studio (Windows), GCC/Clang (Linux `.AppImage`) e Android NDK (`.apk`).
+Esta arquitetura separa estritamente o **Editor** (Dear ImGui + docking no Windows) do **Runtime** (núcleo do jogo executado na memória compartilhada durante o modo Play e empacotado com Dead Code Stripping na exportação).
 
 ```text
-KodaGameDev/
-├── CMakeLists.txt                     # Raiz C++17, SDK Windows, DirectX 11/12, Vulkan e alvos
+KodaEngine/
+├── CMakeLists.txt                          # Raiz C++20: Editor Windows (.exe) + Cross-Compile Android NDK
 ├── cmake/
-│   ├── toolchain-windows.cmake        # MSVC x64 + Windows SDK
-│   ├── toolchain-linux.cmake          # GCC/Clang + Vulkan + AppImage
-│   └── toolchain-android.cmake        # Android NDK arm64-v8a / armeabi-v7a + JNI
+│   ├── toolchain-windows.cmake             # MSVC / Clang-CL x64 + AVX2 + LTCG
+│   ├── toolchain-android.cmake             # Android NDK r26+ (arm64-v8a, API 28+, Vulkan/GLES 3.2)
+│   ├── toolchain-ios.cmake                 # Apple iOS arm64 + Metal/WebGPU
+│   └── toolchain-linux.cmake               # GCC/Clang + Vulkan + AppImage
 │
-├── include/                           # Interfaces públicas e cabeçalhos estáveis
-│   └── koda/
-│       ├── core/
-│       │   ├── Guid.hpp               # Identificadores 128-bit para assets e entidades
-│       │   ├── Log.hpp                # Logger com níveis (Info, Warning, Error)
-│       │   ├── Memory.hpp             # Alocadores lineares/pool por frame
-│       │   └── PluginABI.h            # Interface C ABI estável para plugins externos
-│       ├── ecs/
-│       │   ├── Entity.hpp             # IDs de entidade e handles geracionais
-│       │   ├── Registry.hpp           # Armazenamento orientado a dados (SoA / SparseSet)
-│       │   └── Components.hpp         # Transform, MeshRenderer, SkeletonRig, Animator, Physics, Script
-│       ├── rhi/
-│       │   ├── IRHIDevice.hpp         # Interface única (CreateBuffer, CreateTexture, BindPipeline)
-│       │   ├── RHIResources.hpp       # Handles opacos de Texture2D, Buffer, Shader, Sampler
-│       │   ├── RenderGraph.hpp        # RDG: passes, barreiras, alias de memória e profiling
-│       │   └── ShaderCompiler.hpp     # Hot-reload HLSL/SPIR-V e tradução de erros
-│       ├── animation/
-│       │   ├── Skeleton.hpp           # Hierarquia de ossos 3D e matrizes de skinning
-│       │   ├── Rig2D.hpp              # Esqueleto 2D por ossos e sprites
-│       │   ├── AnimationClip.hpp      # Faixas de keyframes e curvas de interpolação
-│       │   └── AnimatorGraph.hpp      # Máquina de estados (Idle, Walk, Run, Jump, Attack)
-│       ├── assets/
-│       │   ├── AssetRegistry.hpp      # Indexação por GUID e cache binário
-│       │   ├── ObjLoader.hpp          # Importador de malhas .obj / .gltf
-│       │   ├── TextureLoader.hpp      # Loader Texture2D (.png, .jpg, .bmp, .tga)
-│       │   └── SceneSerializer.hpp    # Serialização .kscene em JSON
-│       ├── scripting/
-│       │   ├── MonoHost.hpp           # Runtime C# embutido + Internal Calls
-│       │   └── JNIBridge.hpp          # Chamadas em lote Kotlin/Android via JNI
-│       └── ai/
-│           └── MCPServer.hpp          # Servidor local Model Context Protocol
-│
-├── src/                               # Implementações privadas (.cpp)
-│   ├── main.cpp                       # Ponto de entrada WinMain / main
-│   ├── core/                          # Implementações de GUID, Log, PluginLoader
-│   ├── ecs/                           # Sistemas: PhysicsSystem, AnimatorSystem, ScriptSystem
+├── include/koda/                           # Interfaces públicas C++20 (Zero-Overhead)
+│   ├── core/
+│   │   ├── Allocators.hpp                  # ArenaAllocator (linear) + PoolAllocator<T> (slab O(1))
+│   │   ├── GameLoop.hpp                    # Fixed Timestep (Física) + Variable Render + Play In-Memory
+│   │   ├── Guid.hpp                        # Identificadores 128-bit sem strings em runtime
+│   │   └── Log.hpp                         # Logger lock-free para console/logcat
+│   ├── ecs/
+│   │   ├── RegistrySoA.hpp                 # ECS DOD estrito (Structure of Arrays) + JobSystem multithread
+│   │   └── Components.hpp                  # Transform, MeshBatch, SpriteBatch, RigidBody, AudioSource
 │   ├── rhi/
-│   │   ├── dx11/                      # Backend Windows padrão (D3D11Device, TextureDX11, SwapChain)
-│   │   ├── dx12/                      # Backend Windows 10/11 moderno (CommandLists, Descriptors)
-│   │   ├── vulkan/                    # Backend multiplataforma (VkDevice + VMA)
-│   │   └── legacy/                    # Backend Windows XP/7 (D3D9 / OpenGL 3.3, build separado)
-│   ├── animation/                     # Avaliação de keyframes e máquina de estados
-│   ├── assets/                        # Leitura de disco, importação e geração de mipmaps
-│   ├── physics/                       # Integração Jolt Physics / PhysX
-│   ├── network/                       # Transporte ENet / GameNetworkingSockets + replicação
-│   └── editor/                        # UI estilo Unity/Godot (Dear ImGui)
-│       ├── EditorApp.cpp
-│       ├── HierarchyPanel.cpp         # Árvore de cena e filtros
-│       ├── InspectorPanel.cpp         # Propriedades, texturas, rig e scripts
-│       ├── ViewportPanel.cpp          # Cena 3D/2D, Gizmos e Raycast picking
-│       ├── AnimatorPanel.cpp          # Grafo de estados + Timeline de keyframes
-│       ├── AssetBrowserPanel.cpp      # Pastas do projeto e drag-and-drop
-│       └── ShaderEditorPanel.cpp      # Código HLSL + hot-reload ao vivo
+│   │   ├── IGraphicsDevice.hpp             # Abstração RHI direta (CommandLists MT, Instancing, Bindless, Culling)
+│   │   └── RHIResources.hpp                # Handles opacos 64-bit e BindlessTexIndex
+│   ├── audio/
+│   │   └── AudioEngine.hpp                 # Thread dedicada + LockFreeRingBuffer + WASAPI / AAudio / OpenSL ES
+│   └── exporters/
+│       └── BuildExporter.hpp               # Dead Code Stripping (2D vs 3D) + empacotador .pak + CMake/Gradle
 │
-├── external/                          # Bibliotecas de terceiros (submódulos / FetchContent)
-│   ├── imgui/                         # Dear ImGui + backends Win32/DX11/Vulkan
-│   ├── vma/                           # Vulkan Memory Allocator
-│   ├── jolt/                          # Jolt Physics
-│   ├── stb/                           # stb_image para PNG/JPG/TGA
-│   └── tracy/                         # Profiler CPU/GPU
+├── src/
+│   ├── core/                               # Alocadores, JobSystem, VFS e leitor .pak (KPAK)
+│   ├── ecs/                                # Sistemas paralelos (Physics2D/3D, SpatialCulling, Animation)
+│   ├── rhi/
+│   │   ├── vulkan/                         # Backend primário Windows & Android (Bindless + MDI + VkSurfaceKHR)
+│   │   ├── dx12/                           # Backend Windows 10/11 (Descriptor Heaps Bindless + ExecuteIndirect)
+│   │   ├── opengl46/                       # Fallback Desktop OpenGL 4.6 (AZDO / MultiDrawIndirect)
+│   │   └── gles32/                         # Fallback Android compatibilidade (OpenGL ES 3.2 + EGL)
+│   ├── audio/
+│   │   ├── wasapi/                         # Windows IAudioClient3 baixa latência
+│   │   ├── aaudio/                         # Android AAudioStream_Builder baixa latência
+│   │   └── opensles/                       # Android OpenSL ES fallback + decoder streaming OGG/WAV
+│   ├── runtime/
+│   │   └── StandaloneEntry.cpp             # Bootstrap enxuto do jogo exportado sem ImGui
+│   ├── editor/                             # Compilado APENAS quando KODA_ENABLE_EDITOR=ON
+│   │   ├── EditorMain.cpp                  # Dear ImGui + Docking + Play em memória compartilhada
+│   │   ├── ViewportPanel.cpp               # Render target compartilhado com o Runtime
+│   │   └── ExportWizardPanel.cpp           # Análise 2D/3D + Dead Code Stripping + Geração .pak/.exe/APK
+│   └── exporters/
+│       ├── PakPacker.cpp                   # Serialização binária .pak (TOC + blocos alinhados)
+│       ├── WindowsCMakeExporter.cpp        # Emite projeto CMake limpo para .exe nativo
+│       └── AndroidStudioExporter.cpp       # Emite projeto Gradle/NDK/Kotlin pronto para Android Studio
 │
-├── assets/                            # Recursos do projeto de jogo
-│   ├── Scenes/                        # Cenas serializadas (.kscene)
-│   ├── Models/                        # Modelos 3D (.obj, .gltf)
-│   ├── Textures/                      # Texturas Albedo/Normal/Roughness (.png, .bmp)
-│   ├── Animations/                    # Clipes e grafos (.kanim)
-│   ├── Shaders/                       # Shaders HLSL/GLSL
-│   └── Scripts/                       # Scripts C# (.cs), Kotlin (.kt) e C++
+├── templates/android/                      # Template Gradle + Kotlin + JNI para Android Studio
+│   ├── build.gradle.kts
+│   ├── app/src/main/cpp/JniBridge.cpp      # ANativeWindow_fromSurface -> RHI Vulkan / GLES 3.2
+│   └── app/src/main/kotlin/com/koda/engine/KodaSurfaceActivity.kt
 │
-├── runtime/                           # Templates pré-compilados para exportação 1-clique
-│   ├── linux/                         # AppDir template + appimagetool
-│   └── android/                       # Projeto Gradle + libs .so (arm64-v8a)
-│
-└── build/                             # Artefatos gerados pelo CMake/Visual Studio (ignorar no Git)
+└── external/                               # Dependências gerenciadas (sem overhead de GC)
+    ├── imgui/                              # Dear ImGui (branch docking)
+    ├── vma/                                # Vulkan Memory Allocator
+    └── stb/                                # Decodificadores leves (PNG/OGG/WAV)
 ```
-
-## Fluxo de Dependências (Regra de Ouro)
-
-1. `core` não depende de nenhum outro módulo.
-2. `ecs` depende apenas de `core` (componentes armazenam `Guid` de malhas/texturas, nunca ponteiros de GPU diretos).
-3. `rhi` depende de `core` e das APIs gráficas (`d3d11`, `d3d12`, `vulkan`), expondo apenas interfaces abstratas para `editor` e `assets`.
-4. `editor` consome `ecs`, `rhi`, `animation` e `assets` sem acoplamento com o runtime final do jogo exportado.
